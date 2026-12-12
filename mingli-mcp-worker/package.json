@@ -1,0 +1,26 @@
+{
+  "name": "mingli-mcp-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "传统命理双星系 LLM Wiki（子平八字四大经典 × 中州派紫微斗数）Cloudflare Workers 远程 MCP App",
+  "scripts": {
+    "build:ui": "vite build && node scripts/inline-html.mjs",
+    "build": "npm run build:ui",
+    "dev": "npm run build:ui && wrangler dev",
+    "deploy": "npm run build:ui && wrangler deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.1",
+    "@modelcontextprotocol/sdk": "^1.26.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260320.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vite-plugin-singlefile": "^2.2.0",
+    "wrangler": "^4.10.0"
+  }
+}

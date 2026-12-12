@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>传统命理双星系 Wiki · 子平八字 × 中州派紫微斗数</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <div class="brand-text">
+            <h1>传统命理双星系 Wiki</h1>
+            <span id="subtitle" class="subtitle">子平四大经典 × 中州派紫微斗数</span>
+          </div>
+        </div>
+        <nav class="tabs" role="tablist">
+          <button class="tab active" data-tab="graph">双星系图谱</button>
+          <button class="tab" data-tab="wiki">词条知识库</button>
+          <button class="tab" data-tab="tiaohou">穷通调候</button>
+          <button class="tab" data-tab="ziwei">中州紫微</button>
+        </nav>
+        <div class="mode-badge" id="modeBadge">连接中…</div>
+      </header>
+
+      <main class="workspace">
+        <!-- TAB 1: Interactive Dual-Galaxy Graph -->
+        <section id="panel-graph" class="panel active">
+          <div class="graph-toolbar">
+            <div class="filter-pills" id="galaxyFilters">
+              <button class="pill active" data-galaxy="all">全部星团</button>
+              <button class="pill" data-galaxy="bazi">子平八字</button>
+              <button class="pill" data-galaxy="ziwei">中州派紫微</button>
+              <button class="pill" data-galaxy="bridge">跨体系桥梁</button>
+            </div>
+            <div class="graph-search-wrap">
+              <input id="graphSearch" type="search" placeholder="高亮搜索词条（如 天乙贵人 / 紫微 / 调候）…" />
+              <button id="resetGraphBtn" class="btn-subtle" title="重置视角">重置视角</button>
+            </div>
+          </div>
+          <div class="graph-stage">
+            <canvas id="graphCanvas"></canvas>
+            <div class="graph-legend" id="graphLegend"></div>
+            <aside class="graph-drawer hidden" id="graphDrawer">
+              <div class="drawer-header">
+                <span class="cat-badge" id="drawerCat"></span>
+                <button class="icon-btn" id="closeDrawerBtn" aria-label="关闭">✕</button>
+              </div>
+              <h2 id="drawerTitle"></h2>
+              <p class="drawer-meta" id="drawerMeta"></p>
+              <p class="drawer-summary" id="drawerSummary"></p>
+              <div class="drawer-actions">
+                <button class="btn-primary" id="drawerOpenFullBtn">阅读完整词条</button>
+                <button class="btn-accent mcp-only hidden" id="drawerAskAiBtn">发给 AI 深度解读</button>
+                <button class="btn-subtle mcp-only-ctx hidden" id="drawerAttachCtxBtn">加入下句上下文</button>
+              </div>
+              <div class="drawer-links">
+                <h4>关联双链</h4>
+                <div id="drawerNeighborPills" class="link-pills"></div>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <!-- TAB 2: Full Wiki Reader & Search -->
+        <section id="panel-wiki" class="panel">
+          <div class="wiki-layout">
+            <aside class="wiki-sidebar">
+              <div class="wiki-search-box">
+                <input id="wikiSearch" type="search" placeholder="全文检索 71 篇词条 / 别名 / 标签…" />
+                <select id="wikiCategoryFilter">
+                  <option value="all">全部分类（71篇）</option>
+                </select>
+              </div>
+              <div id="wikiList" class="wiki-list"></div>
+            </aside>
+            <article class="wiki-reader" id="wikiReader">
+              <div class="empty-state">请从左侧选择一篇词条，或在图谱中点击节点开始阅读。</div>
+            </article>
+          </div>
+        </section>
+
+        <!-- TAB 3: Qiongtong Baojian 120 TiaoHou Lookup -->
+        <section id="panel-tiaohou" class="panel">
+          <div class="tool-container">
+            <div class="tool-hero">
+              <h2>《穷通宝鉴》十干十二月调候用神速查 × 《滴天髓》十干体象</h2>
+              <p>选择任意日干与出生月令，即时获取气候调候首选用神与十干体象原诀。</p>
+            </div>
+            <div class="selector-group">
+              <div class="selector-label">选择日主天干</div>
+              <div class="chip-grid stems" id="thStemGrid"></div>
+            </div>
+            <div class="selector-group">
+              <div class="selector-label">选择出生月令</div>
+              <div class="chip-grid months" id="thMonthGrid"></div>
+            </div>
+            <div class="result-card" id="thResultCard"></div>
+          </div>
+        </section>
+
+        <!-- TAB 4: Zhongzhou Zi Wei Dou Shu Reference -->
+        <section id="panel-ziwei" class="panel">
+          <div class="tool-container">
+            <div class="tool-hero">
+              <h2>中州派紫微斗数速查台（王亭之体系）</h2>
+              <p>含中州派独门十干四化（戊干太阳化科、庚干天府化科、壬干天府化科）及十四正曜庙陷喜忌。</p>
+            </div>
+            <div class="selector-group">
+              <div class="selector-label">选择年干 / 大限宫干 / 流年干查看四化</div>
+              <div class="chip-grid stems" id="zwStemGrid"></div>
+            </div>
+            <div class="result-card" id="zwSihuaCard"></div>
+
+            <div class="section-bar">
+              <h3>十四正曜速查</h3>
+              <div class="filter-pills" id="zwStarGroupFilter">
+                <button class="pill active" data-group="all">全部十四曜</button>
+                <button class="pill" data-group="紫微系">紫微星系（6）</button>
+                <button class="pill" data-group="天府系">天府星系（8）</button>
+              </div>
+            </div>
+            <div class="star-grid" id="zwStarGrid"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
