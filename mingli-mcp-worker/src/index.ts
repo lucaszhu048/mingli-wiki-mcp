@@ -8,23 +8,31 @@ import {
 import { z } from "zod";
 import { WIKI_DATA, type WikiNote } from "./generated/wiki-data";
 import { APP_HTML } from "./generated/app-html";
+import {
+  CITIES,
+  type BirthInput,
+  type CalendarType,
+  type Gender,
+  type SchoolMode,
+  type ZiweiBoardType,
+} from "./engine/astrology";
+import {
+  buildCompleteReading,
+  buildMasterLlmPrompts,
+  checkRandomDivinationBoundary,
+  type FullReadingResult,
+} from "./engine/advisor";
+import {
+  callLlmCompletion,
+  type LlmConfigInput,
+  type WorkerEnv,
+} from "./engine/llm";
 
 const APP_URI = "ui://mingli/app.html";
 
 const NOTE_MAP = new Map<string, WikiNote>(
   WIKI_DATA.notes.map((n) => [n.id, n])
 );
-
-const BOOTSTRAP_LITE = {
-  stats: WIKI_DATA.stats,
-  categories: WIKI_DATA.categories,
-  notes: WIKI_DATA.notes.map(({ body: _omit, ...meta }) => meta),
-  edges: WIKI_DATA.edges,
-  tiaohou: WIKI_DATA.tiaohou,
-  ditiansuiStems: WIKI_DATA.ditiansuiStems,
-  zhongzhouSihua: WIKI_DATA.zhongzhouSihua,
-  ziweiStars: WIKI_DATA.ziweiStars,
-};
 
 function findNoteByQuery(idOrAlias: string): WikiNote | undefined {
   const clean = idOrAlias.trim();
@@ -38,7 +46,7 @@ function findNoteByQuery(idOrAlias: string): WikiNote | undefined {
   );
 }
 
-function searchNotes(query: string, limit = 8) {
+function searchNotes(query: string, limit = 6) {
   const q = query.trim().toLowerCase();
   if (!q) return WIKI_DATA.notes.slice(0, limit);
   const scored = WIKI_DATA.notes
@@ -56,20 +64,191 @@ function searchNotes(query: string, limit = 8) {
   return scored.slice(0, limit).map((x) => x.note);
 }
 
-function createMingliMcpServer(): McpServer {
+function buildMetaPayload(env: WorkerEnv) {
+  return {
+    version: "2.0.0",
+    cities: CITIES.map((c) => c.name),
+    hasServerInviteMode: Boolean(
+      env.INVITE_CODE?.trim() &&
+        (env.GEMINI_API_KEY?.trim() || env.SERVER_LLM_API_KEY?.trim())
+    ),
+    stats: WIKI_DATA.stats,
+  };
+}
+
+function normalizeSchool(raw: unknown): SchoolMode {
+  if (raw === "bazi" || raw === "ziwei" || raw === "combined") return raw;
+  return "combined";
+}
+
+function parseBirthInput(raw: Record<string, unknown> | undefined): BirthInput {
+  if (!raw || typeof raw !== "object") {
+    throw new Error("请提供有效的出生日期信息。");
+  }
+  const calendar: CalendarType = raw.calendar === "lunar" ? "lunar" : "solar";
+  const year = Number(raw.year);
+  const month = Number(raw.month);
+  const day = Number(raw.day);
+  if (
+    !Number.isInteger(year) ||
+    year < 1900 ||
+    year > 2099 ||
+    !Number.isInteger(month) ||
+    month < 1 ||
+    month > 12 ||
+    !Number.isInteger(day) ||
+    day < 1 ||
+    day > 31
+  ) {
+    throw new Error("出生年月日超出有效范围（支持 1900–2099 年），请检查后重试。");
+  }
+
+  let hour: number | null = null;
+  let minute: number | null = null;
+  if (raw.hour !== null && raw.hour !== undefined && raw.hour !== "") {
+    const h = Number(raw.hour);
+    if (!Number.isInteger(h) || h < 0 || h > 23) {
+      throw new Error("出生小时须在 0–23 之间，或勾选“不知道具体出生时间”。");
+    }
+    hour = h;
+    const m = raw.minute !== null && raw.minute !== undefined && raw.minute !== "" ? Number(raw.minute) : 0;
+    minute = Number.isInteger(m) && m >= 0 && m <= 59 ? m : 0;
+  }
+
+  const gender: Gender = raw.gender === "female" ? "female" : "male";
+  const city = typeof raw.city === "string" && raw.city.trim() ? raw.city.trim() : CITIES[0].name;
+  const boardType: ZiweiBoardType =
+    raw.boardType === "di" || raw.boardType === "ren" ? raw.boardType : "tian";
+
+  return {
+    calendar,
+    year,
+    month,
+    day,
+    isLeapMonth: Boolean(raw.isLeapMonth),
+    hour,
+    minute,
+    gender,
+    city,
+    boardType,
+  };
+}
+
+function safeComputeReading(birth: BirthInput, school: SchoolMode): FullReadingResult {
+  try {
+    return buildCompleteReading(birth, school);
+  } catch (err) {
+    // If user accidentally checked leap month on a non-leap lunar month, give a clear message
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `排盘日期校验未通过（请确认所选公历/农历日期是否存在，如闰月或大小月是否正确）：${msg}`
+    );
+  }
+}
+
+function formatReadingTextForMcp(reading: FullReadingResult, question?: string): string {
+  const p = reading.bazi.pillars;
+  const lines: string[] = [
+    `# 个人命运决策报告（${reading.persona.archetype}）`,
+    `• 校准时间：${reading.calibration.trueSolarYmdHm}（${reading.calibration.city}${reading.calibration.dstDeducted ? " · 已自动扣除夏令时1小时" : ""}）`,
+    `• 子平八字：${p.year.gan}${p.year.zhi}年 ${p.month.gan}${p.month.zhi}月 ${p.day.gan}${p.day.zhi}日 ${p.time ? `${p.time.gan}${p.time.zhi}时` : "（时辰未知·三柱模式）"} | 格局：${reading.bazi.patternName}（${reading.bazi.strengthLevel}）| 喜用五行：${reading.bazi.favorableElements.join("、")}`,
+  ];
+  if (reading.ziwei) {
+    const mingP = reading.ziwei.palaces[reading.ziwei.mingIndex];
+    const eff = mingP.majorStars.length > 0 ? mingP.majorStars : mingP.borrowedMajorStars;
+    lines.push(
+      `• 中州紫微：${reading.ziwei.wuXingJuName} | 命宫坐${mingP.branch}（${eff.map((s) => `${s.name}${s.brightness}${s.sihua ? "·" + s.sihua : ""}`).join("、")}${mingP.majorStars.length === 0 ? "·借对宫" : ""}）| 格局：${reading.ziwei.patterns.join("、") || "平实稳健局"}`
+    );
+  }
+  lines.push(
+    "",
+    `## 今日专属运势（${reading.today.dateYmd} ${reading.today.weekday} · ${reading.today.dayGanZhi}日）`,
+    `• 综合能量：${reading.today.score} 分【${reading.today.level}】`,
+    `• 核心提要：${reading.today.masterTip}`,
+    `• 今日宜：${reading.today.dos.join("、")} | 今日忌：${reading.today.donts.join("、")}`,
+    "",
+    `## 本周 7 日运势导航`,
+    `• ${reading.weekly.summary}`,
+    `• 红榜高光日：${reading.weekly.bestDays.map((d) => `${d.dateYmd}(${d.weekday} ${d.score}分)`).join("、")}`,
+    ...(reading.weekly.cautionDays.length
+      ? [`• 黑榜避坑日：${reading.weekly.cautionDays.map((d) => `${d.dateYmd}(${d.weekday} ${d.score}分)`).join("、")}`]
+      : []),
+    "",
+    `## 幕后命中的经典原典法则`,
+    ...reading.evidences.map((e, i) => `${i + 1}. 【${e.source}】${e.title}：${e.excerpt}`)
+  );
+  if (question) {
+    const boundary = checkRandomDivinationBoundary(question);
+    lines.push("", `## 针对用户具体提问：${question}`);
+    if (boundary) {
+      lines.push(boundary);
+    } else {
+      lines.push("请结合以上零幻觉排盘结果、流日飞星数据与召回的原典法则，以现代白话直给结论并给出 3 条可执行建议。");
+    }
+  }
+  return lines.join("\n");
+}
+
+async function handleAskQuestion(
+  birth: BirthInput,
+  school: SchoolMode,
+  question: string,
+  history: { role: "user" | "assistant"; content: string }[],
+  llm: LlmConfigInput | undefined,
+  env: WorkerEnv
+): Promise<{ answer: string; modelUsed: string; isBoundaryNotice?: boolean }> {
+  const cleanQ = question.trim();
+  if (!cleanQ) {
+    throw new Error("请输入你想咨询的具体问题。");
+  }
+  if (cleanQ.length > 1200) {
+    throw new Error("问题描述过长（请控制在 1200 字以内）。");
+  }
+
+  const boundaryNotice = checkRandomDivinationBoundary(cleanQ);
+  if (boundaryNotice) {
+    return {
+      answer: boundaryNotice,
+      modelUsed: "命理边界提示",
+      isBoundaryNotice: true,
+    };
+  }
+
+  const reading = safeComputeReading(birth, school);
+  const cleanHistory = Array.isArray(history)
+    ? history
+        .filter(
+          (m) =>
+            m &&
+            (m.role === "user" || m.role === "assistant") &&
+            typeof m.content === "string"
+        )
+        .slice(-6)
+        .map((m) => ({ role: m.role, content: m.content.slice(0, 2000) }))
+    : [];
+
+  const { systemPrompt, messages } = buildMasterLlmPrompts(
+    reading,
+    cleanQ,
+    cleanHistory
+  );
+  return callLlmCompletion(systemPrompt, messages, llm ?? {}, env);
+}
+
+function createMingliMcpServer(env: WorkerEnv): McpServer {
   const server = new McpServer({
-    name: "mingli-wiki-mcp",
-    version: "1.0.0",
+    name: "mingli-destiny-advisor",
+    version: "2.0.0",
   });
 
-  // 1. Register the self-contained MCP App HTML UI resource
+  // 1. Self-contained Personal Destiny Advisor UI Resource
   registerAppResource(
     server,
-    "传统命理双星系工作台",
+    "知机 · 个人命运决策顾问",
     APP_URI,
     {
       description:
-        "交互式双星系命理知识图谱（子平八字四大经典 × 中州派紫微斗数）、71 篇词条阅读器、120 组穷通调候与中州派四化速查台",
+        "基于子平八字四大经典与王亭之中州派紫微斗数的个人专属每日运势、本周红黑榜与一事一断决策顾问",
       mimeType: RESOURCE_MIME_TYPE,
     },
     async () => ({
@@ -92,159 +271,155 @@ function createMingliMcpServer(): McpServer {
     })
   );
 
-  // 2. Main Workbench Tool (supports inline, Antigravity aux_pane side-panel, and global sidebar)
+  // 2. Main Interactive Entrypoint Tool (all fields optional so `{}` launch from sidebar works)
   registerAppTool(
     server,
-    "open_mingli_workbench",
+    "open_destiny_advisor",
     {
-      title: "命理双星系工作台",
+      title: "打开个人命运决策顾问",
       description:
-        "打开传统命理双星系 LLM Wiki 交互工作台（含子平八字《三命通会》《渊海子平》《滴天髓》《穷通宝鉴》与王亭之《中州派紫微斗数》图谱、词条、调候与四化速查）。",
+        "打开个人命运决策顾问面板（支持输入出生信息免 Key 即看今日专属运势、本周 7 日节奏红黑榜、事业财运婚恋择日一事一断，可选子平八字 / 中州派紫微 / 双轨合参）。",
       inputSchema: {
-        tab: z
-          .enum(["graph", "wiki", "tiaohou", "ziwei"])
+        year: z.number().int().min(1900).max(2099).optional().describe("出生年份，如 1995"),
+        month: z.number().int().min(1).max(12).optional().describe("出生月份 1-12"),
+        day: z.number().int().min(1).max(31).optional().describe("出生日 1-31"),
+        calendar: z.enum(["solar", "lunar"]).optional().describe("历法：solar(公历，默认) 或 lunar(农历)"),
+        isLeapMonth: z.boolean().optional().describe("农历是否为闰月"),
+        hour: z.number().int().min(0).max(23).optional().describe("出生小时 0-23（未知可省略）"),
+        minute: z.number().int().min(0).max(59).optional().describe("出生分钟 0-59"),
+        gender: z.enum(["male", "female"]).optional().describe("性别：male(男) 或 female(女)"),
+        city: z.string().optional().describe("出生城市（用于真太阳时与历史夏令时自动校准，如 深圳、北京、香港）"),
+        school: z
+          .enum(["combined", "bazi", "ziwei"])
           .optional()
-          .describe("默认打开的面板：graph(双星系图谱) / wiki(词条库) / tiaohou(穷通调候) / ziwei(中州紫微)"),
-        noteId: z.string().optional().describe("可选：直接定位并打开指定词条名称"),
+          .describe("流派：combined(双轨合参，默认) / bazi(纯子平八字) / ziwei(纯中州派紫微)"),
+        tab: z
+          .enum(["fortune", "topics", "profile"])
+          .optional()
+          .describe("默认展示标签页：fortune(今日与本周运势) / topics(一事一断) / profile(本命画像)"),
       },
       _meta: {
         ui: { resourceUri: APP_URI },
         "com.google.antigravity/ui": {
           entrypoints: [
-            { type: "aux_pane", title: "命理双星系 Wiki" },
-            { type: "global", title: "命理双星系 Wiki" },
+            { type: "aux_pane", title: "知机 · 命运顾问" },
+            { type: "global", title: "知机 · 命运顾问" },
           ],
         },
       },
     },
-    async ({ tab, noteId }) => {
-      const targetNote = noteId ? findNoteByQuery(noteId) : undefined;
-      const view = targetNote ? (tab === "graph" ? "graph" : "note") : tab ?? "graph";
-      return {
-        content: [
-          {
-            type: "text",
-            text: targetNote
-              ? `已打开命理双星系工作台并定位到词条《${targetNote.title}》（${targetNote.book} ${targetNote.pages}）。`
-              : `已打开传统命理双星系工作台（共 ${WIKI_DATA.stats.noteCount} 篇词条、${WIKI_DATA.stats.edgeCount} 条双链、120 组《穷通宝鉴》调候表与中州派十干四化）。`,
-          },
-        ],
-        structuredContent: {
-          view,
-          noteId: targetNote?.id,
-        },
-      };
-    }
-  );
-
-  // 3. Search Wiki Tool (model + app)
-  registerAppTool(
-    server,
-    "search_mingli_wiki",
-    {
-      title: "检索命理知识图谱",
-      description:
-        "按关键词检索 71 篇传统命理 Wiki 词条（覆盖《三命通会》《渊海子平》《滴天髓》《穷通宝鉴》与《中州派紫微斗数》），返回匹配摘要与关联双链。",
-      inputSchema: {
-        query: z.string().describe("搜索关键词，如：天乙贵人、伤官见官、弃命从格、中州派四化、借星安宫"),
-        limit: z.number().int().min(1).max(20).optional().describe("返回数量上限，默认 6"),
-      },
-      _meta: {
-        ui: { resourceUri: APP_URI },
-      },
-    },
-    async ({ query, limit }) => {
-      const hits = searchNotes(query, limit ?? 6);
-      const summaryLines = hits.map(
-        (n, i) =>
-          `${i + 1}. 《${n.title}》[${n.categoryLabel}]（${n.book} ${n.pages}）\n   摘要：${n.summary}\n   关联：${n.outLinks.slice(0, 6).join("、")}`
-      );
-      return {
-        content: [
-          {
-            type: "text",
-            text:
-              hits.length > 0
-                ? `共检索到 ${hits.length} 篇相关词条：\n\n${summaryLines.join("\n\n")}`
-                : `未检索到与“${query}”直接匹配的词条，建议尝试更宽泛的命理术语。`,
-          },
-        ],
-        structuredContent: {
-          view: "search",
-          query,
-          topNoteId: hits[0]?.id,
-          results: hits.map((n) => ({
-            id: n.id,
-            title: n.title,
-            categoryLabel: n.categoryLabel,
-            summary: n.summary,
-          })),
-        },
-      };
-    }
-  );
-
-  // 4. Read Full Wiki Note Tool
-  registerAppTool(
-    server,
-    "get_mingli_note",
-    {
-      title: "读取命理词条原文",
-      description:
-        "按词条名称或别名读取完整 Markdown 内容、典籍页码溯源以及双向关联词条列表。",
-      inputSchema: {
-        name: z.string().describe("词条标题或别名，如：天乙贵人、正官格、中州派星盘推断三大秘法"),
-      },
-      _meta: {
-        ui: { resourceUri: APP_URI },
-      },
-    },
-    async ({ name }) => {
-      const note = findNoteByQuery(name);
-      if (!note) {
+    async (args) => {
+      const school = normalizeSchool(args.school);
+      if (args.year && args.month && args.day) {
+        const birth = parseBirthInput({
+          calendar: args.calendar ?? "solar",
+          year: args.year,
+          month: args.month,
+          day: args.day,
+          isLeapMonth: args.isLeapMonth ?? false,
+          hour: args.hour ?? null,
+          minute: args.minute ?? 0,
+          gender: args.gender ?? "male",
+          city: args.city,
+        });
+        const reading = safeComputeReading(birth, school);
         return {
-          content: [
-            {
-              type: "text",
-              text: `未找到词条“${name}”。可用 search_mingli_wiki 搜索相关词条。`,
-            },
-          ],
-          structuredContent: { view: "search", query: name },
+          content: [{ type: "text", text: formatReadingTextForMcp(reading) }],
+          structuredContent: {
+            view: args.tab ?? "fortune",
+            birth,
+            school,
+            reading,
+          },
         };
       }
+
       return {
         content: [
           {
             type: "text",
-            text: `# ${note.title}\n来源：${note.book} ${note.volume} ${note.pages}\n出链：${note.outLinks.join("、")}\n入链：${note.inLinks.join("、")}\n\n${note.body}`,
+            text: "已打开【知机 · 个人命运决策顾问】。在面板中填入出生日期与出生地即可立即查看今日运势、本周红黑榜与五大决策锦囊。",
           },
         ],
         structuredContent: {
-          view: "note",
-          noteId: note.id,
+          view: args.tab ?? "fortune",
         },
       };
     }
   );
 
-  // 5. Qiongtong Baojian 120 TiaoHou + Ditiansui Stem Lookup
+  // 3. Full Personal Destiny & Question Analysis Tool for AI Host Conversations
   registerAppTool(
     server,
+    "analyze_personal_destiny",
+    {
+      title: "精算个人命盘、今日本周运势与一事一断",
+      description:
+        "根据用户出生年月日时、性别与出生地，自动完成真太阳时/夏令时校准、子平八字排盘、王亭之中州派紫微斗数十二宫排盘、今日与未来7日流日运势计算，并召回《穷通宝鉴》《滴天髓》《三命通会》《中州派讲义》原典依据，用于精准回答用户的运势或具体决策问题。",
+      inputSchema: {
+        year: z.number().int().min(1900).max(2099).describe("出生年份，如 1995"),
+        month: z.number().int().min(1).max(12).describe("出生月份 1-12"),
+        day: z.number().int().min(1).max(31).describe("出生日 1-31"),
+        calendar: z.enum(["solar", "lunar"]).optional().describe("solar(公历，默认) 或 lunar(农历)"),
+        isLeapMonth: z.boolean().optional().describe("农历是否闰月"),
+        hour: z.number().int().min(0).max(23).optional().describe("出生小时 0-23（如不知具体时辰可不传，自动切换三柱八字模式）"),
+        minute: z.number().int().min(0).max(59).optional().describe("出生分钟 0-59"),
+        gender: z.enum(["male", "female"]).describe("性别：male(男) 或 female(女)"),
+        city: z.string().optional().describe("出生城市，如 北京、上海、广州、深圳、香港、成都"),
+        school: z
+          .enum(["combined", "bazi", "ziwei"])
+          .optional()
+          .describe("分析流派：combined(八字×中州紫微双轨合参，默认) / bazi(纯八字) / ziwei(纯中州紫微)"),
+        question: z.string().optional().describe("用户想咨询的具体问题（如：最近适合跳槽吗？今年财运注意什么？）"),
+      },
+      _meta: {
+        ui: { resourceUri: APP_URI },
+      },
+    },
+    async (args) => {
+      const school = normalizeSchool(args.school);
+      const birth = parseBirthInput({
+        calendar: args.calendar ?? "solar",
+        year: args.year,
+        month: args.month,
+        day: args.day,
+        isLeapMonth: args.isLeapMonth ?? false,
+        hour: args.hour ?? null,
+        minute: args.minute ?? 0,
+        gender: args.gender,
+        city: args.city,
+      });
+      const reading = safeComputeReading(birth, school);
+      return {
+        content: [
+          {
+            type: "text",
+            text: formatReadingTextForMcp(reading, args.question),
+          },
+        ],
+        structuredContent: {
+          view: args.question ? "topics" : "fortune",
+          birth,
+          school,
+          reading,
+          question: args.question,
+        },
+      };
+    }
+  );
+
+  // 4. Classical Knowledge Lookup Tools (kept for deep classical verification by AI hosts)
+  server.registerTool(
     "lookup_tiaohou",
     {
-      title: "查询穷通宝鉴调候用神",
+      title: "查询穷通宝鉴调候用神与滴天髓原诀",
       description:
         "查询《穷通宝鉴》十天干×十二月令（120组）调候首选用神，并附《滴天髓》对应天干体象原诀。",
       inputSchema: {
-        stem: z
-          .enum(["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"])
-          .describe("日主天干"),
+        stem: z.enum(["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"]).describe("日主天干"),
         month: z
           .enum(["寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥", "子", "丑"])
-          .describe("出生月令地支（寅=正月，卯=二月…丑=十二月）"),
-      },
-      _meta: {
-        ui: { resourceUri: APP_URI },
+          .describe("出生月令地支"),
       },
     },
     async ({ stem, month }) => {
@@ -260,33 +435,19 @@ function createMingliMcpServer(): McpServer {
               (dts ? `• 《滴天髓》${stem}干原诀：${dts.poem}\n• 体象要点：${dts.note}` : ""),
           },
         ],
-        structuredContent: {
-          view: "tiaohou",
-          stem,
-          month,
-          advice,
-          ditiansui: dts,
-        },
       };
     }
   );
 
-  // 6. Zhongzhou Zi Wei Sihua & 14 Main Stars Lookup
-  registerAppTool(
-    server,
+  server.registerTool(
     "lookup_ziwei_sihua",
     {
       title: "查询中州派十干四化与十四正曜",
       description:
-        "查询王亭之《中州派紫微斗数》十干四化（含戊/庚/壬干中州独门化科）及可选的十四正曜庙陷喜忌。",
+        "查询王亭之《中州派紫微斗数》十干四化（含戊/庚/壬干中州独门化科）及十四正曜庙陷喜忌。",
       inputSchema: {
-        stem: z
-          .enum(["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"])
-          .describe("生年干、大限宫干或流年天干"),
-        star: z.string().optional().describe("可选：查询指定正曜（如 紫微、武曲、天相、破军）"),
-      },
-      _meta: {
-        ui: { resourceUri: APP_URI },
+        stem: z.enum(["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"]).describe("天干"),
+        star: z.string().optional().describe("可选：查询指定正曜（如 紫微、天机、武曲、破军）"),
       },
     },
     async ({ stem, star }) => {
@@ -302,60 +463,110 @@ function createMingliMcpServer(): McpServer {
       if (starEntry) {
         lines.push(
           `\n【正曜：${starEntry.name}（${starEntry.group}·${starEntry.element}）】`,
-          `• 化气：${starEntry.nature}`,
-          `• 庙/陷：庙(${starEntry.miao}) / 陷(${starEntry.xian})`,
-          `• 最喜：${starEntry.like}`,
-          `• 最忌：${starEntry.avoid}`
+          `• 化气：${starEntry.nature} | 庙(${starEntry.miao}) / 陷(${starEntry.xian})`,
+          `• 最喜：${starEntry.like} | 最忌：${starEntry.avoid}`
         );
       }
-      return {
-        content: [{ type: "text", text: lines.join("\n") }],
-        structuredContent: {
-          view: "ziwei",
-          stem,
-          sihua: entry,
-          star: starEntry,
-        },
-      };
+      return { content: [{ type: "text", text: lines.join("\n") }] };
     }
   );
 
-  // 7. App-only tools (hidden from model, called by the MCP App UI for fast on-demand data)
+  server.registerTool(
+    "search_mingli_wiki",
+    {
+      title: "检索幕后命理典籍知识库",
+      description:
+        "按关键词检索 71 篇传统命理 Wiki 典籍词条（《三命通会》《渊海子平》《滴天髓》《穷通宝鉴》《中州派紫微斗数》）。",
+      inputSchema: {
+        query: z.string().describe("检索关键词，如：伤官见官、弃命从格、借星安宫、中州派四化"),
+        limit: z.number().int().min(1).max(12).optional(),
+      },
+    },
+    async ({ query, limit }) => {
+      const hits = searchNotes(query, limit ?? 5);
+      const text =
+        hits.length > 0
+          ? hits
+              .map(
+                (n, i) =>
+                  `${i + 1}. 《${n.title}》（${n.book} ${n.pages}）：${n.summary}\n${n.body.slice(0, 600)}`
+              )
+              .join("\n\n---\n\n")
+          : `未检索到与“${query}”直接匹配的典籍词条。`;
+      return { content: [{ type: "text", text }] };
+    }
+  );
+
+  // 5. App-only tools (called seamlessly by the MCP App UI via callServerTool)
   registerAppTool(
     server,
-    "app_get_bootstrap",
+    "app_get_meta",
     {
-      title: "Load graph and reference data",
-      description: "Internal app-only tool returning compact graph nodes, edges, and lookup tables.",
+      title: "Get advisor metadata",
+      description: "Internal app-only metadata endpoint.",
       inputSchema: {},
-      _meta: {
-        ui: { visibility: ["app"] },
-      },
+      _meta: { ui: { visibility: ["app"] } },
     },
     async () => ({
       content: [{ type: "text", text: "ok" }],
-      structuredContent: BOOTSTRAP_LITE,
+      structuredContent: buildMetaPayload(env),
     })
   );
 
   registerAppTool(
     server,
-    "app_get_note",
+    "app_compute_reading",
     {
-      title: "Load full wiki note for UI",
-      description: "Internal app-only tool returning full note markdown body.",
+      title: "Compute deterministic personal reading",
+      description: "Internal app-only chart and daily/weekly fortune calculator.",
       inputSchema: {
-        id: z.string(),
+        birth: z.record(z.string(), z.unknown()),
+        school: z.string().optional(),
       },
-      _meta: {
-        ui: { visibility: ["app"] },
-      },
+      _meta: { ui: { visibility: ["app"] } },
     },
-    async ({ id }) => {
-      const note = findNoteByQuery(id) ?? null;
+    async ({ birth, school }) => {
+      const validBirth = parseBirthInput(birth);
+      const validSchool = normalizeSchool(school);
+      const reading = safeComputeReading(validBirth, validSchool);
       return {
-        content: [{ type: "text", text: note ? note.title : "not found" }],
-        structuredContent: { note },
+        content: [{ type: "text", text: reading.persona.archetype }],
+        structuredContent: { ok: true, reading },
+      };
+    }
+  );
+
+  registerAppTool(
+    server,
+    "app_ask_llm",
+    {
+      title: "Ask BYOK or Invite-Code LLM",
+      description: "Internal app-only deep consultation gateway.",
+      inputSchema: {
+        birth: z.record(z.string(), z.unknown()),
+        school: z.string().optional(),
+        question: z.string(),
+        history: z
+          .array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() }))
+          .optional(),
+        llm: z.record(z.string(), z.unknown()).optional(),
+      },
+      _meta: { ui: { visibility: ["app"] } },
+    },
+    async ({ birth, school, question, history, llm }) => {
+      const validBirth = parseBirthInput(birth);
+      const validSchool = normalizeSchool(school);
+      const res = await handleAskQuestion(
+        validBirth,
+        validSchool,
+        question,
+        history ?? [],
+        llm as LlmConfigInput | undefined,
+        env
+      );
+      return {
+        content: [{ type: "text", text: res.answer }],
+        structuredContent: { ok: true, ...res },
       };
     }
   );
@@ -382,38 +593,43 @@ function withCors(res: Response): Response {
   });
 }
 
+function jsonResponse(payload: unknown, status = 200, cacheSeconds = 0): Response {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json; charset=utf-8",
+    ...CORS_HEADERS,
+  };
+  if (cacheSeconds > 0) {
+    headers["Cache-Control"] = `public, max-age=${cacheSeconds}`;
+  } else {
+    headers["Cache-Control"] = "no-store";
+  }
+  return new Response(JSON.stringify(payload), { status, headers });
+}
+
 export default {
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, env: WorkerEnv = {}): Promise<Response> {
     const url = new URL(request.url);
 
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
-    // Standard Streamable HTTP MCP Endpoint (Stateless)
+    // 1. Standard Streamable HTTP MCP Endpoint (Stateless)
     if (url.pathname === "/mcp") {
       if (request.method === "GET") {
-        return withCors(
-          new Response(
-            JSON.stringify({
-              name: "mingli-wiki-mcp",
-              version: "1.0.0",
-              transport: "streamable-http",
-              endpoint: "/mcp",
-              webUi: "/",
-              stats: WIKI_DATA.stats,
-            }),
-            {
-              status: 200,
-              headers: { "Content-Type": "application/json; charset=utf-8" },
-            }
-          )
-        );
+        return jsonResponse({
+          name: "mingli-destiny-advisor",
+          version: "2.0.0",
+          transport: "streamable-http",
+          endpoint: "/mcp",
+          webUi: "/",
+          stats: WIKI_DATA.stats,
+        });
       }
 
       if (request.method === "POST") {
         try {
-          const server = createMingliMcpServer();
+          const server = createMingliMcpServer(env);
           const transport = new WebStandardStreamableHTTPServerTransport({
             sessionIdGenerator: undefined,
             enableJsonResponse: true,
@@ -423,18 +639,13 @@ export default {
           return withCors(response);
         } catch (err) {
           console.error("MCP request error:", err);
-          return withCors(
-            new Response(
-              JSON.stringify({
-                jsonrpc: "2.0",
-                error: { code: -32603, message: "Internal MCP Server Error" },
-                id: null,
-              }),
-              {
-                status: 500,
-                headers: { "Content-Type": "application/json; charset=utf-8" },
-              }
-            )
+          return jsonResponse(
+            {
+              jsonrpc: "2.0",
+              error: { code: -32603, message: "Internal MCP Server Error" },
+              id: null,
+            },
+            500
           );
         }
       }
@@ -447,63 +658,77 @@ export default {
       );
     }
 
-    // Standalone Browser Web App Home Page
+    // 2. Standalone Browser Web App Home Page
     if (url.pathname === "/" || url.pathname === "/index.html") {
       return new Response(APP_HTML, {
         status: 200,
         headers: {
           "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "public, max-age=300",
+          "Cache-Control": "public, max-age=60",
         },
       });
     }
 
-    // Lightweight JSON APIs for Standalone Browser Mode
-    if (url.pathname === "/api/bootstrap") {
-      return withCors(
-        new Response(JSON.stringify(BOOTSTRAP_LITE), {
-          status: 200,
-          headers: {
-            "Content-Type": "application/json; charset=utf-8",
-            "Cache-Control": "public, max-age=300",
-          },
-        })
-      );
+    // 3. Web App Metadata API
+    if (url.pathname === "/api/meta" && request.method === "GET") {
+      return jsonResponse(buildMetaPayload(env), 200, 120);
     }
 
-    if (url.pathname === "/api/note") {
-      const id = url.searchParams.get("id") ?? "";
-      const note = findNoteByQuery(id);
-      if (!note) {
-        return withCors(
-          new Response(JSON.stringify({ error: "Note not found" }), {
-            status: 404,
-            headers: { "Content-Type": "application/json; charset=utf-8" },
-          })
-        );
+    // 4. Zero-Key Deterministic Destiny Reading API (Natal + Today + Weekly + 5 Topics)
+    if (url.pathname === "/api/reading" && request.method === "POST") {
+      try {
+        const body = (await request.json()) as {
+          birth?: Record<string, unknown>;
+          school?: unknown;
+        };
+        const birth = parseBirthInput(body.birth);
+        const school = normalizeSchool(body.school);
+        const reading = safeComputeReading(birth, school);
+        return jsonResponse({ ok: true, reading });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "排盘请求解析失败";
+        return jsonResponse({ ok: false, error: msg }, 400);
       }
-      return withCors(
-        new Response(JSON.stringify(note), {
-          status: 200,
-          headers: {
-            "Content-Type": "application/json; charset=utf-8",
-            "Cache-Control": "public, max-age=300",
-          },
-        })
-      );
+    }
+
+    // 5. Optional BYOK / Invite-Code AI Deep Question API
+    if (url.pathname === "/api/ask" && request.method === "POST") {
+      try {
+        const body = (await request.json()) as {
+          birth?: Record<string, unknown>;
+          school?: unknown;
+          question?: unknown;
+          history?: { role: "user" | "assistant"; content: string }[];
+          llm?: LlmConfigInput;
+        };
+        const birth = parseBirthInput(body.birth);
+        const school = normalizeSchool(body.school);
+        const question = typeof body.question === "string" ? body.question : "";
+        const result = await handleAskQuestion(
+          birth,
+          school,
+          question,
+          body.history ?? [],
+          body.llm,
+          env
+        );
+        return jsonResponse({ ok: true, ...result });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "AI 深度推演请求失败";
+        return jsonResponse({ ok: false, error: msg }, 400);
+      }
     }
 
     if (url.pathname === "/health") {
-      return withCors(
-        new Response(
-          JSON.stringify({ ok: true, stats: WIKI_DATA.stats }),
-          {
-            status: 200,
-            headers: { "Content-Type": "application/json; charset=utf-8" },
-          }
-        )
-      );
+      return jsonResponse({
+        ok: true,
+        version: "2.0.0",
+        stats: WIKI_DATA.stats,
+      });
     }
+
+    //Unused helper guard
+    void findNoteByQuery;
 
     return new Response("Not Found", { status: 404 });
   },

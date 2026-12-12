@@ -1,9 +1,9 @@
 {
   "name": "mingli-mcp-worker",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "传统命理双星系 LLM Wiki（子平八字四大经典 × 中州派紫微斗数）Cloudflare Workers 远程 MCP App",
+  "description": "个人命运决策顾问（子平八字四大经典 × 中州派紫微斗数 · 今日/本周运势 · 一事一断 · BYOK & MCP App）",
   "scripts": {
     "build:ui": "vite build && node scripts/inline-html.mjs",
     "build": "npm run build:ui",
@@ -14,6 +14,7 @@
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.0.1",
     "@modelcontextprotocol/sdk": "^1.26.0",
+    "lunar-typescript": "^1.8.6",
     "zod": "^3.25.0"
   },
   "devDependencies": {

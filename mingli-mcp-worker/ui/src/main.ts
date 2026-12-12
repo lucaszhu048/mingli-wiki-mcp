@@ -4,112 +4,135 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
+import type {
+  BirthInput,
+  CalendarType,
+  DailyTransit,
+  Gender,
+  SchoolMode,
+  ZiweiBoardType,
+} from "../../src/engine/astrology";
+import type {
+  FullReadingResult,
+  TopicKey,
+} from "../../src/engine/advisor";
+import type {
+  LlmConfigInput,
+  LlmProvider,
+} from "../../src/engine/llm";
 
-interface NoteMeta {
-  id: string;
-  title: string;
-  aliases: string[];
-  tags: string[];
-  book: string;
-  volume: string;
-  pages: string;
-  category: string;
-  categoryLabel: string;
-  color: string;
-  galaxy: "bazi" | "ziwei" | "bridge";
-  summary: string;
-  outLinks: string[];
-  inLinks: string[];
-}
-
-interface NoteFull extends NoteMeta {
-  body: string;
-}
-
-interface Edge {
-  source: string;
-  target: string;
-}
-
-interface SihuaEntry {
-  stem: string;
-  lu: string;
-  quan: string;
-  ke: string;
-  ji: string;
-  verse: string;
-  unique: boolean;
-  note: string;
-}
-
-interface ZiweiStarEntry {
-  name: string;
-  group: string;
-  element: string;
-  nature: string;
-  miao: string;
-  xian: string;
-  like: string;
-  avoid: string;
-}
-
-interface BootstrapPayload {
+interface MetaPayload {
+  version: string;
+  cities: string[];
+  hasServerInviteMode: boolean;
   stats: { noteCount: number; edgeCount: number; tiaohouCount: number };
-  categories: Record<string, { label: string; color: string; galaxy: string }>;
-  notes: NoteMeta[];
-  edges: Edge[];
-  tiaohou: Record<string, Record<string, string>>;
-  ditiansuiStems: Record<string, { poem: string; note: string }>;
-  zhongzhouSihua: SihuaEntry[];
-  ziweiStars: ZiweiStarEntry[];
 }
 
-interface GraphNode extends NoteMeta {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  radius: number;
-  degree: number;
+interface StoredLlmSettings {
+  mode: "invite" | "byok";
+  inviteCode: string;
+  provider: LlmProvider;
+  apiKey: string;
+  baseUrl: string;
+  model: string;
 }
 
-const STEMS = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"];
-const MONTHS = [
-  { branch: "寅", label: "寅月·正月" },
-  { branch: "卯", label: "卯月·二月" },
-  { branch: "辰", label: "辰月·三月" },
-  { branch: "巳", label: "巳月·四月" },
-  { branch: "午", label: "午月·五月" },
-  { branch: "未", label: "未月·六月" },
-  { branch: "申", label: "申月·七月" },
-  { branch: "酉", label: "酉月·八月" },
-  { branch: "戌", label: "戌月·九月" },
-  { branch: "亥", label: "亥月·十月" },
-  { branch: "子", label: "子月·冬月" },
-  { branch: "丑", label: "丑月·腊月" },
+interface ChatItem {
+  role: "user" | "assistant";
+  content: string;
+  meta?: string;
+  isError?: boolean;
+}
+
+const STORAGE_PROFILE_KEY = "mingli_advisor_v2_profile";
+const STORAGE_LLM_KEY = "mingli_advisor_v2_llm";
+
+const FALLBACK_CITIES = [
+  "默认（北京时间 120°E）",
+  "北京", "上海", "广州", "深圳", "香港", "台北",
+  "杭州", "南京", "苏州", "成都", "重庆", "武汉",
+  "西安", "天津", "长沙", "郑州", "青岛", "济南",
+  "厦门", "福州", "合肥", "南昌", "沈阳", "大连",
+  "长春", "哈尔滨", "石家庄", "太原", "昆明", "贵阳",
+  "南宁", "海口", "兰州", "乌鲁木齐", "拉萨",
 ];
+
+const SHICHEN_LABELS = [
+  "早子时", "丑时", "丑时", "寅时", "寅时", "卯时",
+  "卯时", "辰时", "辰时", "巳时", "巳时", "午时",
+  "午时", "未时", "未时", "申时", "申时", "酉时",
+  "酉时", "戌时", "戌时", "亥时", "亥时", "晚子时",
+];
+
+const DEFAULT_MODELS: Record<LlmProvider, string> = {
+  gemini: "gemini-2.5-flash",
+  openai: "deepseek-chat",
+  anthropic: "claude-3-7-sonnet-latest",
+};
 
 const state = {
   inMcpHost: false,
   canMessage: false,
   canUpdateContext: false,
-  data: null as BootstrapPayload | null,
-  noteCache: new Map<string, NoteFull>(),
-  activeTab: "graph" as "graph" | "wiki" | "tiaohou" | "ziwei",
-  selectedNoteId: null as string | null,
-  galaxyFilter: "all" as "all" | "bazi" | "ziwei" | "bridge",
-  graphSearch: "",
-  wikiSearch: "",
-  wikiCategory: "all",
-  thStem: "甲",
-  thMonth: "寅",
-  zwStem: "戊",
-  zwStarGroup: "all",
+  hasServerInviteMode: false,
+  cities: FALLBACK_CITIES,
+
+  // Form draft state
+  formCalendar: "solar" as CalendarType,
+  formGender: "male" as Gender,
+  formSchool: "combined" as SchoolMode,
+
+  // Active reading state
+  birth: null as BirthInput | null,
+  school: "combined" as SchoolMode,
+  reading: null as FullReadingResult | null,
+  activeView: "fortune" as "fortune" | "topics" | "profile",
+  selectedDayIndex: 0,
+  selectedTopic: "year" as Exclude<TopicKey, "custom">,
+
+  // AI Consultation state
+  llmSettings: {
+    mode: "invite",
+    inviteCode: "",
+    provider: "gemini",
+    apiKey: "",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "gemini-2.5-flash",
+  } as StoredLlmSettings,
+  chatHistory: [] as ChatItem[],
+  isAsking: false,
+  pendingQuestionAfterAuth: "" as string,
 };
 
-const mcpApp = new App({ name: "mingli-wiki-workbench", version: "1.0.0" }, {});
+const mcpApp = new App({ name: "mingli-destiny-advisor", version: "2.0.0" }, {});
 
-// ---- Helpers ----
+// ---- Safe LocalStorage Helpers ----
+function loadLocalJson<T>(key: string): T | null {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLocalJson(key: string, val: unknown): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(val));
+  } catch {
+    // Ignore in restricted sandboxed contexts
+  }
+}
+
+function removeLocalKey(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore
+  }
+}
+
+// ---- HTML & Markdown Helpers ----
 function escapeHtml(s: string): string {
   return s
     .replace(/&/g, "&amp;")
@@ -120,17 +143,6 @@ function escapeHtml(s: string): string {
 
 function renderInlineMd(line: string): string {
   let out = escapeHtml(line);
-  // [[target\|alias]] or [[target|alias]] or [[target]]
-  out = out.replace(
-    /\[\[([^\]|]+?)(?:\\)?\|([^\]]+)\]\]/g,
-    (_, target, label) =>
-      `<a class="wikilink" data-note-id="${target.trim()}">${label.trim()}</a>`
-  );
-  out = out.replace(
-    /\[\[([^\]]+)\]\]/g,
-    (_, target) =>
-      `<a class="wikilink" data-note-id="${target.trim()}">${target.trim()}</a>`
-  );
   out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
   out = out.replace(/\*([^*]+)\*/g, "<em>$1</em>");
@@ -140,921 +152,1249 @@ function renderInlineMd(line: string): string {
 function renderMarkdown(md: string): string {
   const lines = md.split("\n");
   const html: string[] = [];
-  let inList = false;
-  let inTable = false;
-  let tableHeaderDone = false;
+  let listType: "ul" | "ol" | null = null;
 
   const closeList = () => {
-    if (inList) {
-      html.push("</ul>");
-      inList = false;
-    }
-  };
-  const closeTable = () => {
-    if (inTable) {
-      html.push("</tbody></table>");
-      inTable = false;
-      tableHeaderDone = false;
+    if (listType) {
+      html.push(`</${listType}>`);
+      listType = null;
     }
   };
 
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
+  for (const raw of lines) {
+    const line = raw.trim();
     if (!line) {
       closeList();
-      closeTable();
       continue;
     }
     if (line === "---") {
       closeList();
-      closeTable();
       html.push("<hr/>");
       continue;
     }
-    if (line.startsWith("|") && line.endsWith("|")) {
-      closeList();
-      const cells = line
-        .slice(1, -1)
-        .split(/(?<!\\)\|/)
-        .map((c) => c.trim());
-      if (cells.every((c) => /^:?-+:?$/.test(c))) {
-        continue;
-      }
-      if (!inTable) {
-        html.push("<table><thead><tr>");
-        for (const c of cells) html.push(`<th>${renderInlineMd(c)}</th>`);
-        html.push("</tr></thead><tbody>");
-        inTable = true;
-        tableHeaderDone = true;
-      } else if (tableHeaderDone) {
-        html.push("<tr>");
-        for (const c of cells) {
-          const withBr = renderInlineMd(c).replace(/&lt;br&gt;/gi, "<br/>");
-          html.push(`<td>${withBr}</td>`);
-        }
-        html.push("</tr>");
-      }
-      continue;
-    }
-    closeTable();
-
     if (line.startsWith("### ")) {
       closeList();
-      html.push(`<h3>${renderInlineMd(line.slice(4))}</h3>`);
-    } else if (line.startsWith("## ")) {
+      html.push(`<h4>${renderInlineMd(line.slice(4))}</h4>`);
+    } else if (line.startsWith("## ") || line.startsWith("# ")) {
       closeList();
-      html.push(`<h2>${renderInlineMd(line.slice(3))}</h2>`);
-    } else if (line.startsWith("# ")) {
-      closeList();
-      html.push(`<h1>${renderInlineMd(line.slice(2))}</h1>`);
-    } else if (line.startsWith("> ")) {
-      closeList();
-      html.push(`<blockquote>${renderInlineMd(line.slice(2))}</blockquote>`);
-    } else if (/^[-*]\s+/.test(line) || /^\d+\.\s+/.test(line)) {
-      if (!inList) {
+      const txt = line.replace(/^#+\s+/, "");
+      html.push(`<h4>${renderInlineMd(txt)}</h4>`);
+    } else if (/^[-*•]\s+/.test(line)) {
+      if (listType !== "ul") {
+        closeList();
         html.push("<ul>");
-        inList = true;
+        listType = "ul";
       }
-      const item = line.replace(/^([-*]|\d+\.)\s+/, "");
-      html.push(`<li>${renderInlineMd(item)}</li>`);
+      html.push(`<li>${renderInlineMd(line.replace(/^[-*•]\s+/, ""))}</li>`);
+    } else if (/^\d+[.)、]\s*/.test(line)) {
+      if (listType !== "ol") {
+        closeList();
+        html.push("<ol>");
+        listType = "ol";
+      }
+      html.push(`<li>${renderInlineMd(line.replace(/^\d+[.)、]\s*/, ""))}</li>`);
     } else {
       closeList();
       html.push(`<p>${renderInlineMd(line)}</p>`);
     }
   }
   closeList();
-  closeTable();
   return html.join("\n");
 }
 
-// ---- Data Bridge (MCP App or Standalone Browser) ----
-async function fetchBootstrap(): Promise<BootstrapPayload> {
-  if (state.inMcpHost) {
-    const res = await mcpApp.callServerTool({
-      name: "app_get_bootstrap",
-      arguments: {},
-    });
-    if (res.structuredContent) {
-      return res.structuredContent as unknown as BootstrapPayload;
-    }
+function hasConfiguredLlm(): boolean {
+  if (state.llmSettings.mode === "invite" && state.llmSettings.inviteCode.trim().length > 0) {
+    return true;
   }
-  const resp = await fetch("/api/bootstrap");
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-  return (await resp.json()) as BootstrapPayload;
+  if (state.llmSettings.mode === "byok" && state.llmSettings.apiKey.trim().length > 5) {
+    return true;
+  }
+  // Fallback if the inactive tab actually has valid credentials
+  if (state.llmSettings.apiKey.trim().length > 5 || state.llmSettings.inviteCode.trim().length > 0) {
+    return true;
+  }
+  return false;
 }
 
-async function fetchNote(id: string): Promise<NoteFull | null> {
-  if (state.noteCache.has(id)) return state.noteCache.get(id)!;
-  let note: NoteFull | null = null;
-  if (state.inMcpHost) {
-    const res = await mcpApp.callServerTool({
-      name: "app_get_note",
-      arguments: { id },
-    });
-    const sc = res.structuredContent as { note?: NoteFull } | undefined;
-    note = sc?.note ?? null;
-  } else {
-    const resp = await fetch(`/api/note?id=${encodeURIComponent(id)}`);
-    if (resp.ok) note = (await resp.json()) as NoteFull;
-  }
-  if (note) state.noteCache.set(id, note);
-  return note;
-}
-
-async function askAi(prompt: string) {
-  if (!state.inMcpHost || !state.canMessage) return;
-  await mcpApp.sendMessage({
-    role: "user",
-    content: [{ type: "text", text: prompt }],
-  });
-}
-
-async function attachContext(label: string, text: string) {
-  if (!state.inMcpHost || !state.canUpdateContext) return;
-  await mcpApp.updateModelContext({
-    content: [
-      {
-        type: "text",
-        text,
-        _meta: { "com.google.antigravity/ui": { label } },
-      } as unknown as { type: "text"; text: string },
-    ],
-  });
-  const badge = document.getElementById("modeBadge");
-  if (badge) {
-    const prev = badge.textContent;
-    badge.textContent = `已附带：${label}`;
-    setTimeout(() => {
-      badge.textContent = prev;
-    }, 2200);
-  }
-}
-
-// ---- Tabs ----
-function switchTab(tab: "graph" | "wiki" | "tiaohou" | "ziwei") {
-  state.activeTab = tab;
-  document.querySelectorAll<HTMLButtonElement>(".tab").forEach((el) => {
-    el.classList.toggle("active", el.dataset.tab === tab);
-  });
-  document.querySelectorAll<HTMLElement>(".panel").forEach((el) => {
-    el.classList.toggle("active", el.id === `panel-${tab}`);
-  });
-  if (tab === "graph") {
-    resizeCanvas();
-  }
-}
-
-// ---- Force-Directed Dual-Galaxy Graph ----
-let graphNodes: GraphNode[] = [];
-let graphNodeMap = new Map<string, GraphNode>();
-let graphEdges: { source: GraphNode; target: GraphNode }[] = [];
-let camX = 0;
-let camY = 0;
-let camScale = 0.92;
-let hoveredNode: GraphNode | null = null;
-let draggedNode: GraphNode | null = null;
-let isPanning = false;
-let panStartX = 0;
-let panStartY = 0;
-let animId = 0;
-
-function initGraphSimulation() {
-  if (!state.data) return;
-  const deg = new Map<string, number>();
-  for (const e of state.data.edges) {
-    deg.set(e.source, (deg.get(e.source) ?? 0) + 1);
-    deg.set(e.target, (deg.get(e.target) ?? 0) + 1);
-  }
-
-  graphNodes = state.data.notes.map((n, idx) => {
-    const angle = (idx / state.data.notes.length) * Math.PI * 2;
-    let baseX = -170;
-    let spread = 160;
-    if (n.galaxy === "ziwei") {
-      baseX = 240;
-      spread = 110;
-    } else if (n.galaxy === "bridge") {
-      baseX = 45;
-      spread = 20;
-    }
-    const d = deg.get(n.id) ?? 1;
+function buildLlmPayload(): LlmConfigInput {
+  if (state.llmSettings.mode === "byok" && state.llmSettings.apiKey.trim().length > 5) {
     return {
-      ...n,
-      x: baseX + Math.cos(angle * 3.1) * spread,
-      y: Math.sin(angle * 2.7) * spread,
-      vx: 0,
-      vy: 0,
-      degree: d,
-      radius: Math.max(5.5, Math.min(14, 4.5 + Math.sqrt(d) * 1.7)),
+      provider: state.llmSettings.provider,
+      apiKey: state.llmSettings.apiKey.trim(),
+      baseUrl:
+        state.llmSettings.provider === "openai"
+          ? state.llmSettings.baseUrl.trim()
+          : undefined,
+      model: state.llmSettings.model.trim() || DEFAULT_MODELS[state.llmSettings.provider],
     };
-  });
-
-  graphNodeMap = new Map(graphNodes.map((n) => [n.id, n]));
-  graphEdges = state.data.edges
-    .map((e) => {
-      const s = graphNodeMap.get(e.source);
-      const t = graphNodeMap.get(e.target);
-      return s && t ? { source: s, target: t } : null;
-    })
-    .filter((x): x is { source: GraphNode; target: GraphNode } => x !== null);
-
-  // Pre-settle simulation for clean initial Dual-Galaxy layout
-  for (let iter = 0; iter < 180; iter++) {
-    stepPhysics(0.85);
   }
-  renderLegend();
-  startGraphLoop();
+  if (state.llmSettings.inviteCode.trim()) {
+    return { inviteCode: state.llmSettings.inviteCode.trim() };
+  }
+  if (state.llmSettings.apiKey.trim().length > 5) {
+    return {
+      provider: state.llmSettings.provider,
+      apiKey: state.llmSettings.apiKey.trim(),
+      baseUrl:
+        state.llmSettings.provider === "openai"
+          ? state.llmSettings.baseUrl.trim()
+          : undefined,
+      model: state.llmSettings.model.trim() || DEFAULT_MODELS[state.llmSettings.provider],
+    };
+  }
+  return {};
 }
 
-function stepPhysics(damping = 0.86) {
-  const nCount = graphNodes.length;
-  for (let i = 0; i < nCount; i++) {
-    const a = graphNodes[i];
-    // Gentle galaxy gravity so Bazi (left) & Ziwei (right) stay clearly separated
-    const targetX = a.galaxy === "ziwei" ? 235 : a.galaxy === "bridge" ? 45 : -145;
-    a.vx += (targetX - a.x) * 0.0045;
-    a.vy += (0 - a.y) * 0.0045;
-
-    for (let j = i + 1; j < nCount; j++) {
-      const b = graphNodes[j];
-      const dx = a.x - b.x;
-      const dy = a.y - b.y;
-      const distSq = dx * dx + dy * dy + 16;
-      const force = 1150 / distSq;
-      const dist = Math.sqrt(distSq);
-      const fx = (dx / dist) * force;
-      const fy = (dy / dist) * force;
-      a.vx += fx;
-      a.vy += fy;
-      b.vx -= fx;
-      b.vy -= fy;
+// ---- API / MCP Data Transport ----
+async function apiFetchMeta(): Promise<MetaPayload | null> {
+  try {
+    if (state.inMcpHost) {
+      const res = await mcpApp.callServerTool({
+        name: "app_get_meta",
+        arguments: {},
+      });
+      if (res.structuredContent) {
+        return res.structuredContent as unknown as MetaPayload;
+      }
     }
-  }
-
-  for (const e of graphEdges) {
-    const dx = e.target.x - e.source.x;
-    const dy = e.target.y - e.source.y;
-    const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-    const sameGalaxy = e.source.galaxy === e.target.galaxy;
-    const ideal = sameGalaxy ? 85 : 190;
-    const k = sameGalaxy ? 0.0038 : 0.0012;
-    const f = (dist - ideal) * k;
-    const fx = (dx / dist) * f;
-    const fy = (dy / dist) * f;
-    e.source.vx += fx;
-    e.source.vy += fy;
-    e.target.vx -= fx;
-    e.target.vy -= fy;
-  }
-
-  for (const n of graphNodes) {
-    if (n === draggedNode) continue;
-    n.vx *= damping;
-    n.vy *= damping;
-    n.x += n.vx;
-    n.y += n.vy;
-  }
-}
-
-function isNodeVisible(n: GraphNode): boolean {
-  if (state.galaxyFilter === "all") return true;
-  if (state.galaxyFilter === "bridge") return n.galaxy === "bridge" || n.inLinks.includes("八字与紫微斗数跨体系对照") || n.outLinks.includes("八字与紫微斗数跨体系对照");
-  return n.galaxy === state.galaxyFilter || n.galaxy === "bridge";
-}
-
-function resizeCanvas() {
-  const canvas = document.getElementById("graphCanvas") as HTMLCanvasElement | null;
-  if (!canvas || !canvas.parentElement) return;
-  const rect = canvas.parentElement.getBoundingClientRect();
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-  canvas.height = Math.max(1, Math.floor(rect.height * dpr));
-}
-
-function screenToWorld(sx: number, sy: number) {
-  const canvas = document.getElementById("graphCanvas") as HTMLCanvasElement;
-  const rect = canvas.getBoundingClientRect();
-  const cx = rect.width / 2;
-  const cy = rect.height / 2;
-  return {
-    x: (sx - cx - camX) / camScale,
-    y: (sy - cy - camY) / camScale,
-  };
-}
-
-function drawGraph() {
-  const canvas = document.getElementById("graphCanvas") as HTMLCanvasElement | null;
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  const dpr = window.devicePixelRatio || 1;
-  const w = canvas.width / dpr;
-  const h = canvas.height / dpr;
-
-  ctx.save();
-  ctx.scale(dpr, dpr);
-  ctx.clearRect(0, 0, w, h);
-
-  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-  const labelColor = isDark ? "#e2e8f0" : "#1e293b";
-  const edgeBase = isDark ? "rgba(148,163,184,0.16)" : "rgba(100,116,139,0.16)";
-  const edgeHi = isDark ? "rgba(167,139,250,0.75)" : "rgba(124,58,237,0.72)";
-
-  ctx.translate(w / 2 + camX, h / 2 + camY);
-  ctx.scale(camScale, camScale);
-
-  const q = state.graphSearch.trim().toLowerCase();
-  const focusNode = hoveredNode ?? (state.selectedNoteId ? graphNodeMap.get(state.selectedNoteId) ?? null : null);
-  const focusNeighbors = new Set<string>();
-  if (focusNode) {
-    focusNeighbors.add(focusNode.id);
-    focusNode.inLinks.forEach((id) => focusNeighbors.add(id));
-    focusNode.outLinks.forEach((id) => focusNeighbors.add(id));
-  }
-
-  // Draw galaxy region halos
-  if (state.galaxyFilter === "all") {
-    ctx.font = "700 13px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillStyle = isDark ? "rgba(96,165,250,0.35)" : "rgba(37,99,235,0.28)";
-    ctx.fillText("子平八字星团（四大经典）", -155, -245);
-    ctx.fillStyle = isDark ? "rgba(196,181,253,0.42)" : "rgba(124,58,237,0.35)";
-    ctx.fillText("中州派紫微斗数星团", 240, -175);
-  }
-
-  // Draw edges
-  for (const e of graphEdges) {
-    if (!isNodeVisible(e.source) || !isNodeVisible(e.target)) continue;
-    const highlighted =
-      focusNode &&
-      (e.source.id === focusNode.id || e.target.id === focusNode.id);
-    ctx.beginPath();
-    ctx.moveTo(e.source.x, e.source.y);
-    ctx.lineTo(e.target.x, e.target.y);
-    ctx.strokeStyle = highlighted ? edgeHi : edgeBase;
-    ctx.lineWidth = highlighted ? 1.5 : 0.7;
-    ctx.stroke();
-  }
-
-  // Draw nodes
-  for (const n of graphNodes) {
-    if (!isNodeVisible(n)) continue;
-    const matchesSearch =
-      !q ||
-      n.title.toLowerCase().includes(q) ||
-      n.aliases.some((a) => a.toLowerCase().includes(q)) ||
-      n.tags.some((t) => t.toLowerCase().includes(q));
-    const dimmed =
-      (q && !matchesSearch) || (focusNode && !focusNeighbors.has(n.id));
-
-    ctx.globalAlpha = dimmed ? 0.18 : 1;
-    ctx.beginPath();
-    ctx.arc(n.x, n.y, n.radius, 0, Math.PI * 2);
-    ctx.fillStyle = n.color;
-    ctx.fill();
-
-    if (n.id === state.selectedNoteId || n === hoveredNode || (q && matchesSearch)) {
-      ctx.lineWidth = 2.4;
-      ctx.strokeStyle = isDark ? "#ffffff" : "#0f172a";
-      ctx.stroke();
-    }
-
-    const showLabel =
-      camScale > 0.78 ||
-      n.degree >= 14 ||
-      n.galaxy === "ziwei" ||
-      n.galaxy === "bridge" ||
-      n === hoveredNode ||
-      n.id === state.selectedNoteId ||
-      (q && matchesSearch);
-
-    if (showLabel) {
-      ctx.font =
-        n.id === state.selectedNoteId || n === hoveredNode
-          ? "700 12px sans-serif"
-          : "500 10.5px sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillStyle = labelColor;
-      ctx.fillText(n.title, n.x, n.y + n.radius + 12);
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  ctx.restore();
-}
-
-function startGraphLoop() {
-  if (animId) cancelAnimationFrame(animId);
-  const tick = () => {
-    if (state.activeTab === "graph") {
-      stepPhysics(0.84);
-      drawGraph();
-    }
-    animId = requestAnimationFrame(tick);
-  };
-  animId = requestAnimationFrame(tick);
-}
-
-function renderLegend() {
-  const el = document.getElementById("graphLegend");
-  if (!el || !state.data) return;
-  const items = [
-    { label: "中州派紫微斗数", color: "#8B5CF6" },
-    { label: "跨体系桥梁", color: "#F59E0B" },
-    { label: "渊海·滴天髓·穷通", color: "#06B6D4" },
-    { label: "十神正格", color: "#EF4444" },
-    { label: "命格变格", color: "#EC4899" },
-    { label: "八字神煞", color: "#10B981" },
-    { label: "五行干支/岁运", color: "#2563EB" },
-    { label: "人事与赋诀", color: "#F97316" },
-  ];
-  el.innerHTML = items
-    .map(
-      (i) =>
-        `<span class="legend-item"><span class="legend-dot" style="background:${i.color}"></span>${i.label}</span>`
-    )
-    .join("");
-}
-
-function openGraphDrawer(noteId: string) {
-  const node = graphNodeMap.get(noteId);
-  const drawer = document.getElementById("graphDrawer");
-  if (!node || !drawer) return;
-  state.selectedNoteId = noteId;
-  drawer.classList.remove("hidden");
-
-  const catEl = document.getElementById("drawerCat")!;
-  catEl.textContent = node.categoryLabel;
-  catEl.style.background = node.color;
-  document.getElementById("drawerTitle")!.textContent = node.title;
-  document.getElementById("drawerMeta")!.textContent = [
-    node.book,
-    node.volume,
-    node.pages,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  document.getElementById("drawerSummary")!.textContent =
-    node.summary || "点击下方按钮查看完整词条内容与典籍溯源。";
-
-  const neighbors = Array.from(new Set([...node.outLinks, ...node.inLinks]));
-  const pillsEl = document.getElementById("drawerNeighborPills")!;
-  pillsEl.innerHTML = neighbors
-    .slice(0, 18)
-    .map((id) => `<button class="link-pill" data-jump="${escapeHtml(id)}">${escapeHtml(id)}</button>`)
-    .join("");
-  pillsEl.querySelectorAll<HTMLButtonElement>("[data-jump]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const target = btn.dataset.jump!;
-      openGraphDrawer(target);
-    });
-  });
-
-  syncMcpButtonsVisibility();
-}
-
-function bindCanvasInteractions() {
-  const canvas = document.getElementById("graphCanvas") as HTMLCanvasElement;
-  const hitTest = (clientX: number, clientY: number): GraphNode | null => {
-    const rect = canvas.getBoundingClientRect();
-    const { x, y } = screenToWorld(clientX - rect.left, clientY - rect.top);
-    for (let i = graphNodes.length - 1; i >= 0; i--) {
-      const n = graphNodes[i];
-      if (!isNodeVisible(n)) continue;
-      const dx = n.x - x;
-      const dy = n.y - y;
-      if (dx * dx + dy * dy <= (n.radius + 5) * (n.radius + 5)) return n;
-    }
+    const resp = await fetch("/api/meta");
+    if (!resp.ok) return null;
+    return (await resp.json()) as MetaPayload;
+  } catch {
     return null;
+  }
+}
+
+async function apiComputeReading(
+  birth: BirthInput,
+  school: SchoolMode
+): Promise<FullReadingResult> {
+  if (state.inMcpHost) {
+    const res = await mcpApp.callServerTool({
+      name: "app_compute_reading",
+      arguments: {
+        birth: birth as unknown as Record<string, unknown>,
+        school,
+      },
+    });
+    const sc = res.structuredContent as { ok?: boolean; reading?: FullReadingResult; error?: string } | undefined;
+    if (sc?.reading) return sc.reading;
+    throw new Error(sc?.error ?? "排盘计算失败");
+  }
+
+  const resp = await fetch("/api/reading", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ birth, school }),
+  });
+  const data = (await resp.json()) as {
+    ok: boolean;
+    reading?: FullReadingResult;
+    error?: string;
   };
+  if (!resp.ok || !data.ok || !data.reading) {
+    throw new Error(data.error ?? `请求失败 (${resp.status})`);
+  }
+  return data.reading;
+}
 
-  let moved = false;
-  canvas.addEventListener("mousedown", (e) => {
-    moved = false;
-    const hit = hitTest(e.clientX, e.clientY);
-    if (hit) {
-      draggedNode = hit;
-    } else {
-      isPanning = true;
-      panStartX = e.clientX - camX;
-      panStartY = e.clientY - camY;
+async function apiAskQuestion(
+  birth: BirthInput,
+  school: SchoolMode,
+  question: string,
+  history: { role: "user" | "assistant"; content: string }[],
+  llm: LlmConfigInput
+): Promise<{ answer: string; modelUsed: string; isBoundaryNotice?: boolean }> {
+  if (state.inMcpHost) {
+    const res = await mcpApp.callServerTool({
+      name: "app_ask_llm",
+      arguments: {
+        birth: birth as unknown as Record<string, unknown>,
+        school,
+        question,
+        history,
+        llm: llm as unknown as Record<string, unknown>,
+      },
+    });
+    const sc = res.structuredContent as
+      | { ok?: boolean; answer?: string; modelUsed?: string; isBoundaryNotice?: boolean; error?: string }
+      | undefined;
+    if (sc?.answer) {
+      return {
+        answer: sc.answer,
+        modelUsed: sc.modelUsed ?? "AI",
+        isBoundaryNotice: sc.isBoundaryNotice,
+      };
     }
+    throw new Error(sc?.error ?? "AI 深度问答调用失败");
+  }
+
+  const resp = await fetch("/api/ask", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ birth, school, question, history, llm }),
   });
+  const data = (await resp.json()) as {
+    ok: boolean;
+    answer?: string;
+    modelUsed?: string;
+    isBoundaryNotice?: boolean;
+    error?: string;
+  };
+  if (!resp.ok || !data.ok || !data.answer) {
+    throw new Error(data.error ?? `AI 请求失败 (${resp.status})`);
+  }
+  return {
+    answer: data.answer,
+    modelUsed: data.modelUsed ?? "AI",
+    isBoundaryNotice: data.isBoundaryNotice,
+  };
+}
 
-  window.addEventListener("mousemove", (e) => {
-    if (draggedNode) {
-      moved = true;
-      const rect = canvas.getBoundingClientRect();
-      const pos = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
-      draggedNode.x = pos.x;
-      draggedNode.y = pos.y;
-      draggedNode.vx = 0;
-      draggedNode.vy = 0;
-      return;
-    }
-    if (isPanning) {
-      moved = true;
-      camX = e.clientX - panStartX;
-      camY = e.clientY - panStartY;
-      return;
-    }
-    const hit = hitTest(e.clientX, e.clientY);
-    hoveredNode = hit;
-    canvas.style.cursor = hit ? "pointer" : "grab";
+// ---- Populate Form Selects ----
+function populateFormSelects() {
+  const citySel = document.getElementById("citySelect") as HTMLSelectElement;
+  citySel.innerHTML = state.cities
+    .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
+    .join("");
+
+  const yearSel = document.getElementById("yearSelect") as HTMLSelectElement;
+  const curY = new Date().getFullYear();
+  const years: string[] = [];
+  for (let y = curY; y >= 1940; y--) {
+    years.push(`<option value="${y}" ${y === 1995 ? "selected" : ""}>${y} 年</option>`);
+  }
+  yearSel.innerHTML = years.join("");
+
+  const monthSel = document.getElementById("monthSelect") as HTMLSelectElement;
+  const months: string[] = [];
+  for (let m = 1; m <= 12; m++) {
+    months.push(`<option value="${m}" ${m === 8 ? "selected" : ""}>${m} 月</option>`);
+  }
+  monthSel.innerHTML = months.join("");
+
+  updateDayOptions(12);
+
+  const hourSel = document.getElementById("hourSelect") as HTMLSelectElement;
+  const hours: string[] = [];
+  for (let h = 0; h <= 23; h++) {
+    const pad = String(h).padStart(2, "0");
+    hours.push(
+      `<option value="${h}" ${h === 9 ? "selected" : ""}>${pad} 时（${SHICHEN_LABELS[h]}）</option>`
+    );
+  }
+  hourSel.innerHTML = hours.join("");
+
+  const minSel = document.getElementById("minuteSelect") as HTMLSelectElement;
+  const mins: string[] = [];
+  for (let m = 0; m <= 59; m++) {
+    const pad = String(m).padStart(2, "0");
+    mins.push(`<option value="${m}" ${m === 30 ? "selected" : ""}>${pad} 分</option>`);
+  }
+  minSel.innerHTML = mins.join("");
+}
+
+function updateDayOptions(preferredDay?: number) {
+  const yearSel = document.getElementById("yearSelect") as HTMLSelectElement;
+  const monthSel = document.getElementById("monthSelect") as HTMLSelectElement;
+  const daySel = document.getElementById("daySelect") as HTMLSelectElement;
+
+  const y = Number(yearSel.value) || 1995;
+  const m = Number(monthSel.value) || 8;
+  const prevDay = preferredDay ?? (Number(daySel.value) || 12);
+
+  const maxDay =
+    state.formCalendar === "lunar" ? 30 : new Date(y, m, 0).getDate();
+
+  const clamped = Math.min(prevDay, maxDay);
+  const opts: string[] = [];
+  for (let d = 1; d <= maxDay; d++) {
+    opts.push(`<option value="${d}" ${d === clamped ? "selected" : ""}>${d} 日</option>`);
+  }
+  daySel.innerHTML = opts.join("");
+}
+
+function syncFormFromBirth(birth: BirthInput, school: SchoolMode) {
+  state.formCalendar = birth.calendar;
+  state.formGender = birth.gender;
+  state.formSchool = school;
+
+  document.querySelectorAll<HTMLButtonElement>("#calendarToggle .seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.cal === birth.calendar);
   });
-
-  window.addEventListener("mouseup", (e) => {
-    if (draggedNode && !moved) {
-      openGraphDrawer(draggedNode.id);
-    }
-    draggedNode = null;
-    isPanning = false;
-  });
-
-  canvas.addEventListener(
-    "wheel",
-    (e) => {
-      e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.1 : 0.91;
-      camScale = Math.max(0.35, Math.min(2.6, camScale * factor));
-    },
-    { passive: false }
+  document.getElementById("leapMonthWrap")?.classList.toggle("hidden", birth.calendar !== "lunar");
+  (document.getElementById("isLeapMonthCheck") as HTMLInputElement).checked = Boolean(
+    birth.isLeapMonth
   );
 
-  window.addEventListener("resize", resizeCanvas);
-}
+  document.querySelectorAll<HTMLButtonElement>("#genderToggle .seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.gender === birth.gender);
+  });
 
-// ---- Wiki Panel ----
-function populateWikiCategories() {
-  const select = document.getElementById("wikiCategoryFilter") as HTMLSelectElement;
-  if (!state.data || !select) return;
-  const opts = [`<option value="all">全部分类（${state.data.notes.length} 篇）</option>`];
-  for (const [cat, meta] of Object.entries(state.data.categories)) {
-    const cnt = state.data.notes.filter((n) => n.category === cat).length;
-    opts.push(`<option value="${escapeHtml(cat)}">${escapeHtml(meta.label)}（${cnt}）</option>`);
+  const citySel = document.getElementById("citySelect") as HTMLSelectElement;
+  if (birth.city && state.cities.includes(birth.city)) {
+    citySel.value = birth.city;
   }
-  select.innerHTML = opts.join("");
-}
 
-function renderWikiList() {
-  const listEl = document.getElementById("wikiList");
-  if (!listEl || !state.data) return;
-  const q = state.wikiSearch.trim().toLowerCase();
-  const filtered = state.data.notes.filter((n) => {
-    if (state.wikiCategory !== "all" && n.category !== state.wikiCategory) return false;
-    if (!q) return true;
-    return (
-      n.title.toLowerCase().includes(q) ||
-      n.summary.toLowerCase().includes(q) ||
-      n.aliases.some((a) => a.toLowerCase().includes(q)) ||
-      n.tags.some((t) => t.toLowerCase().includes(q))
+  (document.getElementById("yearSelect") as HTMLSelectElement).value = String(birth.year);
+  (document.getElementById("monthSelect") as HTMLSelectElement).value = String(birth.month);
+  updateDayOptions(birth.day);
+
+  const unknownCheck = document.getElementById("unknownTimeCheck") as HTMLInputElement;
+  const isUnknown = birth.hour === null || birth.hour === undefined;
+  unknownCheck.checked = isUnknown;
+  toggleTimeSelectsVisibility(!isUnknown);
+  if (!isUnknown) {
+    (document.getElementById("hourSelect") as HTMLSelectElement).value = String(birth.hour);
+    (document.getElementById("minuteSelect") as HTMLSelectElement).value = String(
+      birth.minute ?? 0
     );
-  });
+  }
 
-  listEl.innerHTML = filtered
-    .map(
-      (n) => `
-    <div class="wiki-item ${n.id === state.selectedNoteId ? "active" : ""}" data-id="${escapeHtml(n.id)}">
-      <div class="wiki-item-title">
-        <span class="legend-dot" style="background:${n.color}"></span>
-        <span>${escapeHtml(n.title)}</span>
-      </div>
-      <div class="wiki-item-sub">${escapeHtml(n.categoryLabel)} · ${n.inLinks.length + n.outLinks.length} 关联</div>
-    </div>`
-    )
-    .join("");
-
-  listEl.querySelectorAll<HTMLElement>(".wiki-item").forEach((item) => {
-    item.addEventListener("click", () => openWikiNote(item.dataset.id!));
+  document.querySelectorAll<HTMLButtonElement>("#formSchoolGroup .school-choice").forEach((b) => {
+    b.classList.toggle("active", b.dataset.school === school);
   });
 }
 
-async function openWikiNote(id: string) {
-  state.selectedNoteId = id;
-  renderWikiList();
-  const reader = document.getElementById("wikiReader");
-  if (!reader) return;
-  reader.innerHTML = `<div class="empty-state">加载词条《${escapeHtml(id)}》中…</div>`;
+function toggleTimeSelectsVisibility(show: boolean) {
+  const hw = document.getElementById("hourFieldWrap")!;
+  const mw = document.getElementById("minuteFieldWrap")!;
+  hw.style.opacity = show ? "1" : "0.4";
+  mw.style.opacity = show ? "1" : "0.4";
+  (document.getElementById("hourSelect") as HTMLSelectElement).disabled = !show;
+  (document.getElementById("minuteSelect") as HTMLSelectElement).disabled = !show;
+}
 
-  const note = await fetchNote(id);
-  if (!note) {
-    reader.innerHTML = `<div class="empty-state">未找到词条：${escapeHtml(id)}</div>`;
+function readBirthFromForm(): { birth: BirthInput; school: SchoolMode } {
+  const year = Number((document.getElementById("yearSelect") as HTMLSelectElement).value);
+  const month = Number((document.getElementById("monthSelect") as HTMLSelectElement).value);
+  const day = Number((document.getElementById("daySelect") as HTMLSelectElement).value);
+  const city = (document.getElementById("citySelect") as HTMLSelectElement).value;
+  const isLeapMonth =
+    state.formCalendar === "lunar" &&
+    (document.getElementById("isLeapMonthCheck") as HTMLInputElement).checked;
+  const unknownTime = (document.getElementById("unknownTimeCheck") as HTMLInputElement).checked;
+
+  const hour = unknownTime
+    ? null
+    : Number((document.getElementById("hourSelect") as HTMLSelectElement).value);
+  const minute = unknownTime
+    ? null
+    : Number((document.getElementById("minuteSelect") as HTMLSelectElement).value);
+
+  return {
+    birth: {
+      calendar: state.formCalendar,
+      year,
+      month,
+      day,
+      isLeapMonth,
+      hour,
+      minute,
+      gender: state.formGender,
+      city,
+      boardType: state.birth?.boardType ?? "tian",
+    },
+    school: state.formSchool,
+  };
+}
+
+// ---- Core Renderers ----
+function getLevelClass(level: DailyTransit["level"]): string {
+  if (level === "吉庆高光") return "level-high";
+  if (level === "顺风推进") return "level-good";
+  if (level === "谨慎避坑") return "level-caution";
+  return "level-steady";
+}
+
+function getLevelColor(level: DailyTransit["level"]): string {
+  if (level === "吉庆高光") return "var(--gold)";
+  if (level === "顺风推进") return "var(--jade)";
+  if (level === "谨慎避坑") return "var(--crimson)";
+  return "var(--indigo)";
+}
+
+function renderProfileHeaderPill() {
+  const btn = document.getElementById("profileSummaryBtn")!;
+  const txt = document.getElementById("profileSummaryText")!;
+  if (!state.birth) {
+    btn.classList.add("hidden");
     return;
   }
+  const b = state.birth;
+  const calTag = b.calendar === "lunar" ? `农历${b.isLeapMonth ? "闰" : ""}` : "公历";
+  const timeTag =
+    b.hour !== null && b.hour !== undefined
+      ? `${String(b.hour).padStart(2, "0")}:${String(b.minute ?? 0).padStart(2, "0")}`
+      : "时辰未知";
+  const genderTag = b.gender === "female" ? "女" : "男";
+  const cityShort = (b.city ?? "").replace(/（.*）/, "");
+  txt.textContent = `${calTag} ${b.year}-${b.month}-${b.day} ${timeTag} · ${genderTag} · ${cityShort}`;
+  btn.classList.remove("hidden");
+}
 
-  const backlinks = note.inLinks
-    .map((x) => `<button class="link-pill" data-open-note="${escapeHtml(x)}">${escapeHtml(x)}</button>`)
-    .join("");
+function renderLlmStatusUI() {
+  const dot = document.getElementById("llmStatusDot")!;
+  const txt = document.getElementById("llmStatusText")!;
+  const hint = document.getElementById("chatAuthHint")!;
+  const mcpBtn = document.getElementById("sendToMcpHostBtn")!;
 
-  reader.innerHTML = `
-    <div class="reader-card">
-      <div class="reader-header">
-        <div>
-          <span class="cat-badge" style="background:${note.color}">${escapeHtml(note.categoryLabel)}</span>
-          <div class="reader-meta-row">
-            <span>📖 ${escapeHtml(note.book || "命理 Wiki")}</span>
-            ${note.volume ? `<span>· ${escapeHtml(note.volume)}</span>` : ""}
-            ${note.pages ? `<span>· ${escapeHtml(note.pages)}</span>` : ""}
-          </div>
-        </div>
-        <div class="drawer-actions">
-          <button class="btn-subtle" id="readerLocateGraphBtn">在图谱定位</button>
-          <button class="btn-accent mcp-only hidden" id="readerAskAiBtn">发给 AI 深度解读</button>
-          <button class="btn-subtle mcp-only-ctx hidden" id="readerAttachCtxBtn">加入下句上下文</button>
+  mcpBtn.classList.toggle("hidden", !(state.inMcpHost && state.canMessage));
+
+  if (state.llmSettings.mode === "byok" && state.llmSettings.apiKey.trim().length > 5) {
+    dot.classList.add("ready");
+    txt.textContent = `自有模型已就绪 (${state.llmSettings.provider})`;
+    hint.textContent = `当前使用你本地配置的 ${state.llmSettings.model || state.llmSettings.provider} 模型直连推演`;
+  } else if (state.llmSettings.inviteCode.trim().length > 0) {
+    dot.classList.add("ready");
+    txt.textContent = "亲友免Key专线已就绪";
+    hint.textContent = "当前使用亲友免 Key 体验码调用云端模型";
+  } else if (state.inMcpHost && state.canMessage) {
+    dot.classList.add("ready");
+    txt.textContent = "MCP 宿主已联动";
+    hint.textContent = "可一键发给当前 AI 宿主解答，也可配置自有 API Key";
+  } else {
+    dot.classList.remove("ready");
+    txt.textContent = "配置亲友码 / API Key";
+    hint.textContent = "尚未配置模型密钥：点击右侧按钮时将引导输入亲友码或自填 API Key";
+  }
+}
+
+function renderBanners(r: FullReadingResult) {
+  const downEl = document.getElementById("downgradeBanner")!;
+  if (r.downgradeNotice) {
+    downEl.textContent = `ℹ️ ${r.downgradeNotice}`;
+    downEl.classList.remove("hidden");
+  } else {
+    downEl.classList.add("hidden");
+  }
+
+  const boundEl = document.getElementById("boundaryBanner")!;
+  if (r.calibration.hasBirthTime && r.calibration.boundaryHint !== "none" && r.ziwei) {
+    const posStr =
+      r.calibration.boundaryHint === "head"
+        ? "时头 15 分钟交界区"
+        : "时尾 15 分钟交界区";
+    const curBoard = state.birth?.boardType ?? "tian";
+    boundEl.innerHTML = `
+      <div>
+        <strong>⏱️ 中州派交界时辰校盘提示：</strong>
+        你的真太阳时（${escapeHtml(r.calibration.trueSolarYmdHm)}）处于【${escapeHtml(r.calibration.shichenBranch)}时·${posStr}】。若觉得默认天盘与你性格不符，可切换天地人三盘核对：
+      </div>
+      <div class="board-btns">
+        <button type="button" class="mini-pill ${curBoard === "tian" ? "active" : ""}" data-board="tian">天盘（默认）</button>
+        <button type="button" class="mini-pill ${curBoard === "di" ? "active" : ""}" data-board="di">地盘（身宫立命）</button>
+        <button type="button" class="mini-pill ${curBoard === "ren" ? "active" : ""}" data-board="ren">人盘（福德立命）</button>
+      </div>
+    `;
+    boundEl.querySelectorAll<HTMLButtonElement>("button[data-board]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!state.birth) return;
+        const nextBoard = btn.dataset.board as ZiweiBoardType;
+        state.birth = { ...state.birth, boardType: nextBoard };
+        computeAndShowReading(state.birth, state.school);
+      });
+    });
+    boundEl.classList.remove("hidden");
+  } else {
+    boundEl.classList.add("hidden");
+  }
+}
+
+function renderFortuneView(r: FullReadingResult) {
+  const t = r.today;
+  const todayEl = document.getElementById("todayCard")!;
+
+  const sigs: string[] = [
+    `流日干支：${t.dayGanZhi}（${t.baziTenGod}）`,
+    t.baziIsFavorable ? "五行契合喜用" : "五行宜稳守蓄力",
+  ];
+  if (t.ziweiFlow) {
+    sigs.push(
+      `紫微流日入【${t.ziweiFlow.liuRiOriginalPalace}宫】`,
+      `流日四化：${t.ziweiFlow.liuRiSihua.lu}禄 / ${t.ziweiFlow.liuRiSihua.ji}忌`
+    );
+  }
+  t.baziInteractions.forEach((x) => sigs.push(x));
+
+  todayEl.innerHTML = `
+    <div class="today-top">
+      <div class="today-date-meta">
+        <span class="eyebrow">今日专属运势精算 · 免 Key 实时直出</span>
+        <div class="today-date-line">${escapeHtml(t.dateYmd)} ${escapeHtml(t.weekday)} · ${escapeHtml(t.lunarStr)} · ${escapeHtml(t.yearGanZhi)}年 ${escapeHtml(t.monthGanZhi)}月 ${escapeHtml(t.dayGanZhi)}日</div>
+        <h2 class="today-headline">${escapeHtml(t.headline)}</h2>
+        <div class="signal-tags">
+          ${sigs.map((s) => `<span class="sig-tag">${escapeHtml(s)}</span>`).join("")}
         </div>
       </div>
-      <div class="md-body">${renderMarkdown(note.body)}</div>
+
+      <div class="score-gauge">
+        <div class="score-num" style="color:${getLevelColor(t.level)}">${t.score}<small>分</small></div>
+        <div>
+          <span class="level-badge ${getLevelClass(t.level)}">${escapeHtml(t.level)}</span>
+          <div class="tiny muted" style="margin-top:4px">综合能量指数</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="today-master-tip">
+      <strong>💡 今日行动心法：</strong>${escapeHtml(t.masterTip)}
+    </div>
+
+    <div class="do-dont-grid">
+      <div class="do-box">
+        <h4>✓ 今日宜（顺势而为）</h4>
+        <div class="pill-list">
+          ${t.dos.map((d) => `<span class="pill-item">${escapeHtml(d)}</span>`).join("")}
+        </div>
+      </div>
+      <div class="dont-box">
+        <h4>✕ 今日忌（知机趋避）</h4>
+        <div class="pill-list">
+          ${t.donts.map((d) => `<span class="pill-item">${escapeHtml(d)}</span>`).join("")}
+        </div>
+      </div>
+    </div>
+  `;
+
+  // Weekly 7-Day Rhythm
+  document.getElementById("weeklyAvgBadge")!.textContent = `7日均分 ${r.weekly.averageScore} 分`;
+  document.getElementById("weeklySummaryText")!.textContent = r.weekly.summary;
+
+  const rbGrid = document.getElementById("redBlackGrid")!;
+  rbGrid.innerHTML = `
+    <div class="rb-card red">
+      <h4>🌟 红榜高光日（宜谈判 · 签约 · 关键推进）</h4>
+      ${r.weekly.bestDays
+        .map(
+          (b) =>
+            `<div class="rb-item"><strong>${escapeHtml(b.dateYmd)}（${escapeHtml(b.weekday)} · ${b.score}分）</strong>：${escapeHtml(b.reason)}</div>`
+        )
+        .join("")}
+    </div>
+    <div class="rb-card black">
+      <h4>🛡️ 低调避坑日（宜复盘 · 核对 · 慢做决定）</h4>
       ${
-        backlinks
-          ? `<div style="margin-top:20px;padding-top:12px;border-top:1px solid var(--bd-1)">
-              <h4 style="margin:0 0 8px;font-size:12px;color:var(--fg-3)">反向链接（以下 ${note.inLinks.length} 篇引用了本词条）</h4>
-              <div class="link-pills">${backlinks}</div>
-            </div>`
-          : ""
+        r.weekly.cautionDays.length > 0
+          ? r.weekly.cautionDays
+              .map(
+                (c) =>
+                  `<div class="rb-item"><strong>${escapeHtml(c.dateYmd)}（${escapeHtml(c.weekday)} · ${c.score}分）</strong>：${escapeHtml(c.reason)}</div>`
+              )
+              .join("")
+          : `<div class="rb-item muted">未来 7 天整体气机平稳，无明显冲克高危日，按计划稳步推进即可。</div>`
       }
     </div>
   `;
 
-  reader.querySelectorAll<HTMLElement>(".wikilink").forEach((a) => {
-    a.addEventListener("click", () => openWikiNote(a.dataset.noteId!));
-  });
-  reader.querySelectorAll<HTMLButtonElement>("[data-open-note]").forEach((btn) => {
-    btn.addEventListener("click", () => openWikiNote(btn.dataset.openNote!));
-  });
-  document.getElementById("readerLocateGraphBtn")?.addEventListener("click", () => {
-    switchTab("graph");
-    openGraphDrawer(note.id);
-  });
-  document.getElementById("readerAskAiBtn")?.addEventListener("click", () => {
-    askAi(`请结合传统命理双星系 Wiki，为我深度解读《${note.title}》的核心原理与实战应用，并对比相关格局。`);
-  });
-  document.getElementById("readerAttachCtxBtn")?.addEventListener("click", () => {
-    attachContext(note.title, `【Wiki词条：${note.title}】(${note.book} ${note.pages})\n\n${note.body.slice(0, 3200)}`);
-  });
-  syncMcpButtonsVisibility();
+  renderWeeklyBars(r);
+  renderSelectedDayDetail(r);
 }
 
-// ---- TiaoHou Panel ----
-function renderTiaoHouPanel() {
-  if (!state.data) return;
-  const stemGrid = document.getElementById("thStemGrid")!;
-  const monthGrid = document.getElementById("thMonthGrid")!;
-
-  stemGrid.innerHTML = STEMS.map(
-    (s) => `<button class="chip ${s === state.thStem ? "active" : ""}" data-stem="${s}">${s}</button>`
-  ).join("");
-  monthGrid.innerHTML = MONTHS.map(
-    (m) =>
-      `<button class="chip ${m.branch === state.thMonth ? "active" : ""}" data-month="${m.branch}">${m.label}</button>`
-  ).join("");
-
-  stemGrid.querySelectorAll<HTMLButtonElement>(".chip").forEach((b) => {
-    b.addEventListener("click", () => {
-      state.thStem = b.dataset.stem!;
-      renderTiaoHouPanel();
-    });
-  });
-  monthGrid.querySelectorAll<HTMLButtonElement>(".chip").forEach((b) => {
-    b.addEventListener("click", () => {
-      state.thMonth = b.dataset.month!;
-      renderTiaoHouPanel();
-    });
-  });
-
-  const advice = state.data.tiaohou[state.thStem]?.[state.thMonth] ?? "暂无记录";
-  const dts = state.data.ditiansuiStems[state.thStem];
-  const monthObj = MONTHS.find((m) => m.branch === state.thMonth);
-
-  const card = document.getElementById("thResultCard")!;
-  card.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-      <h3 style="margin:0;font-size:17px;">【${state.thStem}日主 · 生于${monthObj?.label ?? state.thMonth}】</h3>
-      <div class="drawer-actions">
-        <button class="btn-accent mcp-only hidden" id="thAskAiBtn">让 AI 结合实战八字细讲</button>
-        <button class="btn-subtle" id="thOpenTableBtn">查看完整 120 组总表</button>
-      </div>
-    </div>
-    <div style="margin:12px 0;padding:12px 14px;border-radius:10px;background:var(--accent-soft);font-size:15px;font-weight:700;">
-      《穷通宝鉴》调候首选用神：${escapeHtml(advice)}
-    </div>
-    ${
-      dts
-        ? `<div style="margin-top:10px;padding:10px 14px;border-radius:10px;background:var(--bg-3);">
-             <div style="font-size:12px;color:var(--fg-3);font-weight:700;">《滴天髓》${state.thStem}干体象原诀</div>
-             <div style="font-weight:700;margin:4px 0;">${escapeHtml(dts.poem)}</div>
-             <div style="font-size:13px;color:var(--fg-2);">${escapeHtml(dts.note)}</div>
-           </div>`
-        : ""
-    }
-  `;
-
-  document.getElementById("thAskAiBtn")?.addEventListener("click", () => {
-    askAi(
-      `请综合《穷通宝鉴》《滴天髓》和《三命通会》，详细分析【${state.thStem}日主生于${state.thMonth}月】的调候喜忌、成格条件与行运要点（调候提要：${advice}）。`
-    );
-  });
-  document.getElementById("thOpenTableBtn")?.addEventListener("click", () => {
-    switchTab("wiki");
-    openWikiNote("穷通宝鉴十干十二月调候总表");
-  });
-  syncMcpButtonsVisibility();
-}
-
-// ---- Zi Wei Panel ----
-function renderZiWeiPanel() {
-  if (!state.data) return;
-  const stemGrid = document.getElementById("zwStemGrid")!;
-  stemGrid.innerHTML = state.data.zhongzhouSihua
-    .map(
-      (s) =>
-        `<button class="chip ${s.stem === state.zwStem ? "active" : ""} ${s.unique ? "unique-flag" : ""}" data-stem="${s.stem}">${s.stem}${s.unique ? "★" : ""}</button>`
-    )
-    .join("");
-  stemGrid.querySelectorAll<HTMLButtonElement>(".chip").forEach((b) => {
-    b.addEventListener("click", () => {
-      state.zwStem = b.dataset.stem!;
-      renderZiWeiPanel();
-    });
-  });
-
-  const entry = state.data.zhongzhouSihua.find((x) => x.stem === state.zwStem)!;
-  const card = document.getElementById("zwSihuaCard")!;
-  card.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-      <div>
-        <strong style="font-size:16px;">${entry.stem}干中州派四化</strong>
-        <span style="margin-left:8px;color:var(--fg-3);font-size:13px;">口诀：${entry.verse}</span>
-      </div>
-      <div class="drawer-actions">
-        <button class="btn-accent mcp-only hidden" id="zwAskAiBtn">让 AI 详析${entry.stem}干四化飞动</button>
-        <button class="btn-subtle" id="zwOpenSecretsBtn">查看中州三大秘法</button>
-      </div>
-    </div>
-    <div class="sihua-grid">
-      <div class="sihua-box lu"><div class="tag">化禄（财禄顺遂）</div><div class="star">${entry.lu}</div></div>
-      <div class="sihua-box quan"><div class="tag">化权（权柄主动）</div><div class="star">${entry.quan}</div></div>
-      <div class="sihua-box ke"><div class="tag">化科（声誉化解）</div><div class="star">${entry.ke}</div></div>
-      <div class="sihua-box ji"><div class="tag">化忌（阻滞执着）</div><div class="star">${entry.ji}</div></div>
-    </div>
-    ${entry.unique ? `<div class="unique-banner">★ ${escapeHtml(entry.note)}</div>` : ""}
-  `;
-
-  document.getElementById("zwAskAiBtn")?.addEventListener("click", () => {
-    askAi(
-      `请按王亭之《中州派紫微斗数初级讲义》，详细讲解【${entry.stem}干四化：${entry.verse}（${entry.lu}化禄、${entry.quan}化权、${entry.ke}化科、${entry.ji}化忌）】在十二宫和大限流年飞动中的核心应用。`
-    );
-  });
-  document.getElementById("zwOpenSecretsBtn")?.addEventListener("click", () => {
-    switchTab("wiki");
-    openWikiNote("中州派星盘推断三大秘法");
-  });
-
-  const stars = state.data.ziweiStars.filter(
-    (s) => state.zwStarGroup === "all" || s.group === state.zwStarGroup
-  );
-  const starGrid = document.getElementById("zwStarGrid")!;
-  starGrid.innerHTML = stars
-    .map(
-      (s) => `
-    <div class="star-card">
-      <div class="star-card-head">
-        <strong>${escapeHtml(s.name)}</strong>
-        <span class="cat-badge" style="background:${s.group === "紫微系" ? "#7c3aed" : "#2563eb"}">${escapeHtml(s.group)} · ${escapeHtml(s.element)}</span>
-      </div>
-      <div><strong>化气：</strong>${escapeHtml(s.nature)}</div>
-      <div><strong>庙/陷：</strong>庙(${escapeHtml(s.miao)}) / 陷(${escapeHtml(s.xian)})</div>
-      <div><strong>最喜：</strong>${escapeHtml(s.like)}</div>
-      <div><strong>最忌：</strong>${escapeHtml(s.avoid)}</div>
-    </div>`
-    )
+function renderWeeklyBars(r: FullReadingResult) {
+  const barsEl = document.getElementById("weeklyBars")!;
+  barsEl.innerHTML = r.weekly.days
+    .map((d, idx) => {
+      const pct = Math.max(20, Math.min(100, d.score));
+      const shortMd = d.dateYmd.slice(5);
+      const isAct = idx === state.selectedDayIndex;
+      return `
+        <button type="button" class="day-bar-btn ${isAct ? "active" : ""}" data-day-idx="${idx}">
+          <span class="day-wk">${idx === 0 ? "今日" : escapeHtml(d.weekday)}</span>
+          <span class="day-dt">${escapeHtml(shortMd)}</span>
+          <div class="bar-track">
+            <div class="bar-fill" style="height:${pct}%;background:${getLevelColor(d.level)}"></div>
+          </div>
+          <strong style="font-size:12.5px;color:${getLevelColor(d.level)}">${d.score}</strong>
+          <span class="day-gz">${escapeHtml(d.dayGanZhi)}</span>
+        </button>
+      `;
+    })
     .join("");
 
-  syncMcpButtonsVisibility();
-}
-
-function syncMcpButtonsVisibility() {
-  document.querySelectorAll(".mcp-only").forEach((el) => {
-    el.classList.toggle("hidden", !(state.inMcpHost && state.canMessage));
-  });
-  document.querySelectorAll(".mcp-only-ctx").forEach((el) => {
-    el.classList.toggle("hidden", !(state.inMcpHost && state.canUpdateContext));
+  barsEl.querySelectorAll<HTMLButtonElement>(".day-bar-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.selectedDayIndex = Number(btn.dataset.dayIdx) || 0;
+      renderWeeklyBars(r);
+      renderSelectedDayDetail(r);
+    });
   });
 }
 
-// ---- React to LLM Tool Calls ----
-function applyToolPayload(sc: Record<string, unknown> | undefined) {
-  if (!sc) return;
-  const view = sc.view as string | undefined;
-  if (view === "tiaohou") {
-    if (typeof sc.stem === "string") state.thStem = sc.stem;
-    if (typeof sc.month === "string") state.thMonth = sc.month;
-    renderTiaoHouPanel();
-    switchTab("tiaohou");
-  } else if (view === "ziwei") {
-    if (typeof sc.stem === "string") state.zwStem = sc.stem;
-    renderZiWeiPanel();
-    switchTab("ziwei");
-  } else if (view === "note" && typeof sc.noteId === "string") {
-    switchTab("wiki");
-    openWikiNote(sc.noteId);
-  } else if (view === "search" && typeof sc.query === "string") {
-    state.wikiSearch = sc.query;
-    const input = document.getElementById("wikiSearch") as HTMLInputElement | null;
-    if (input) input.value = sc.query;
-    renderWikiList();
-    switchTab("wiki");
-    if (typeof sc.topNoteId === "string") openWikiNote(sc.topNoteId);
-  } else if (view === "graph") {
-    switchTab("graph");
-    if (typeof sc.noteId === "string") openGraphDrawer(sc.noteId);
+function renderSelectedDayDetail(r: FullReadingResult) {
+  const d = r.weekly.days[state.selectedDayIndex] ?? r.today;
+  const box = document.getElementById("selectedDayDetail")!;
+  const zwNotes =
+    d.ziweiFlow && d.ziweiFlow.activatedSignals.length > 0
+      ? `；紫微流日入【${d.ziweiFlow.liuRiOriginalPalace}宫】（${d.ziweiFlow.activatedSignals.join("，")}）`
+      : d.ziweiFlow
+      ? `；紫微流日行至本命【${d.ziweiFlow.liuRiOriginalPalace}宫】`
+      : "";
+  const bzNotes = d.baziInteractions.length > 0 ? `；${d.baziInteractions.join("，")}` : "";
+
+  box.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px">
+      <strong>${escapeHtml(d.dateYmd)}（${escapeHtml(d.weekday)} · ${escapeHtml(d.lunarStr)}）· ${escapeHtml(d.dayGanZhi)}日 [${escapeHtml(d.baziTenGod)}]</strong>
+      <span class="level-badge ${getLevelClass(d.level)}">${escapeHtml(d.level)} · ${d.score}分</span>
+    </div>
+    <p style="margin:4px 0 8px">${escapeHtml(d.headline)}${escapeHtml(bzNotes)}${escapeHtml(zwNotes)}。</p>
+    <div>
+      <span style="color:var(--jade);font-weight:600">宜：</span>${escapeHtml(d.dos.join("、"))}
+      &nbsp;&nbsp;|&nbsp;&nbsp;
+      <span style="color:var(--crimson);font-weight:600">忌：</span>${escapeHtml(d.donts.join("、"))}
+    </div>
+  `;
+}
+
+function renderTopicsView(r: FullReadingResult) {
+  document.querySelectorAll<HTMLButtonElement>("#topicSelector .topic-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.topic === state.selectedTopic);
+  });
+
+  const item = r.topics[state.selectedTopic];
+  const box = document.getElementById("topicResultBox")!;
+  const badgeCls =
+    item.verdictBadge === "积极进取"
+      ? "level-good"
+      : item.verdictBadge === "谨慎蓄力"
+      ? "level-caution"
+      : item.verdictBadge === "择吉而动"
+      ? "level-high"
+      : "level-steady";
+
+  box.innerHTML = `
+    <div class="topic-badges">
+      <span class="level-badge ${badgeCls}">倾向判断：${escapeHtml(item.verdictBadge)}</span>
+      <span class="consensus-tag">${escapeHtml(item.consensusTag)}</span>
+    </div>
+    <p class="topic-conclusion">${escapeHtml(item.conclusion)}</p>
+
+    <div class="topic-sub">命理多维拆解</div>
+    <ul class="bullet-list">
+      ${item.keyPoints.map((kp) => `<li>${escapeHtml(kp)}</li>`).join("")}
+    </ul>
+
+    <div class="topic-sub">可执行行动处方</div>
+    <ol class="action-list">
+      ${item.actionAdvice.map((ad) => `<li>${escapeHtml(ad)}</li>`).join("")}
+    </ol>
+  `;
+}
+
+function renderProfileView(r: FullReadingResult) {
+  const pCard = document.getElementById("personaCard")!;
+  const fg = r.persona.favorableGuide;
+
+  pCard.innerHTML = `
+    <div class="archetype-hero">
+      <span class="eyebrow">本命核心画像与喜用指南</span>
+      <h2>${escapeHtml(r.persona.archetype)}</h2>
+      <p class="muted" style="margin:0">${escapeHtml(r.persona.currentCycleSummary)}</p>
+    </div>
+
+    <h4 style="margin:0 0 10px">性格与格局三维核验</h4>
+    <div class="traits-grid">
+      ${r.persona.verifyTraits
+        .map((tr) => `<div class="trait-item">${escapeHtml(tr)}</div>`)
+        .join("")}
+    </div>
+
+    <h4 style="margin:0 0 10px">专属喜用五行增运指南（喜用：${escapeHtml(fg.elements.join("、"))}）</h4>
+    <div class="guide-grid">
+      <div class="guide-cell">
+        <h4>适配行业与赛道</h4>
+        <p>${escapeHtml(fg.industries.join("、"))}</p>
+      </div>
+      <div class="guide-cell">
+        <h4>有利发展方位</h4>
+        <p>${escapeHtml(fg.directions.join("；"))}</p>
+      </div>
+      <div class="guide-cell">
+        <h4>日常养运心法</h4>
+        <p>${escapeHtml(fg.dailyTips)}</p>
+      </div>
+    </div>
+  `;
+
+  // Collapsible Classical Evidence & Chart Details
+  const bodyEl = document.getElementById("classicalDrawerBody")!;
+  const bz = r.bazi;
+  const cols = [
+    { label: "年柱", p: bz.pillars.year },
+    { label: "月柱（提纲）", p: bz.pillars.month },
+    { label: "日柱（命主）", p: bz.pillars.day },
+    { label: "时柱", p: bz.pillars.time },
+  ];
+
+  const baziHtml = `
+    <div class="tiny muted" style="margin-bottom:10px">
+      真太阳时校准：${escapeHtml(r.calibration.trueSolarYmdHm)}（${escapeHtml(r.calibration.city)}，经度 ${r.calibration.longitude}°E${r.calibration.dstDeducted ? "，已扣除历史夏令时 60 分钟" : ""}，总修正 ${r.calibration.offsetMinutes >= 0 ? "+" : ""}${r.calibration.offsetMinutes} 分钟）
+    </div>
+    <h4 style="margin:0 0 8px">一、子平八字排盘明细（${escapeHtml(bz.patternName)} · ${escapeHtml(bz.strengthLevel)} · 空亡：${escapeHtml(bz.kongWang.join(""))}）</h4>
+    <table class="bazi-table">
+      <thead>
+        <tr>
+          ${cols.map((c) => `<th>${escapeHtml(c.label)}</th>`).join("")}
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          ${cols.map((c) => `<td>${c.p ? escapeHtml(c.p.tenGod) : "—"}</td>`).join("")}
+        </tr>
+        <tr>
+          ${cols
+            .map(
+              (c) =>
+                `<td class="gz-big">${c.p ? escapeHtml(c.p.gan + c.p.zhi) : "时辰未知"}</td>`
+            )
+            .join("")}
+        </tr>
+        <tr>
+          ${cols
+            .map(
+              (c) =>
+                `<td>藏干：${c.p ? escapeHtml(c.p.hidden.join("·")) : "—"}<br/><span class="tiny muted">${c.p ? escapeHtml(c.p.nayin) : ""}</span></td>`
+            )
+            .join("")}
+        </tr>
+      </tbody>
+    </table>
+    <div class="tiny muted" style="margin-bottom:16px">
+      神煞：${escapeHtml(bz.shensha.join("、") || "平实无特殊神煞")} &nbsp;|&nbsp;
+      大运序列：${bz.daYunList.map((d) => `${d.ganZhi}(${d.startAge}岁)`).join(" → ")}
+    </div>
+  `;
+
+  let ziweiHtml = "";
+  if (r.ziwei) {
+    const zw = r.ziwei;
+    const boardLabel =
+      zw.boardType === "di" ? "地盘" : zw.boardType === "ren" ? "人盘" : "天盘";
+    ziweiHtml = `
+      <h4 style="margin:0 0 8px">二、王亭之中州派紫微斗数十二宫（${escapeHtml(zw.wuXingJuName)} · ${boardLabel} · 生年四化：${escapeHtml(zw.yearSihua.lu)}禄/${escapeHtml(zw.yearSihua.quan)}权/${escapeHtml(zw.yearSihua.ke)}科/${escapeHtml(zw.yearSihua.ji)}忌）</h4>
+      <div class="ziwei-grid">
+        ${zw.palaces
+          .map((pal) => {
+            const eff = pal.majorStars.length > 0 ? pal.majorStars : pal.borrowedMajorStars;
+            const starLine = eff
+              .map(
+                (s) =>
+                  `<strong>${escapeHtml(s.name)}</strong><span class="muted">(${escapeHtml(s.brightness)}${s.sihua ? "·" + escapeHtml(s.sihua) : ""})</span>`
+              )
+              .join(" ");
+            return `
+              <div class="zw-cell ${pal.palaceName === "命宫" ? "is-ming" : ""}">
+                <div class="zw-cell-head">
+                  <span>${escapeHtml(pal.palaceName)}${pal.isBodyPalace ? "·身" : ""}</span>
+                  <span class="muted">${escapeHtml(pal.stem + pal.branch)} (${pal.daXianRange[0]}-${pal.daXianRange[1]})</span>
+                </div>
+                <div>${starLine || "空宫"}${pal.majorStars.length === 0 && eff.length ? ' <span class="tiny muted">[借]</span>' : ""}</div>
+                <div class="tiny muted">${escapeHtml([...pal.auxStars, ...pal.shaStars].join(" "))}</div>
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+    `;
+  }
+
+  const evHtml = `
+    <h4 style="margin:0 0 8px">${r.ziwei ? "三" : "二"}、幕后知识库命中的经典原典依据</h4>
+    <div class="evidence-list">
+      ${r.evidences
+        .map(
+          (ev) => `
+          <div class="evidence-item">
+            <strong>${escapeHtml(ev.source)} · ${escapeHtml(ev.title)}</strong>
+            <div class="muted" style="margin-top:3px">${escapeHtml(ev.excerpt)}</div>
+          </div>
+        `
+        )
+        .join("")}
+    </div>
+  `;
+
+  bodyEl.innerHTML = baziHtml + ziweiHtml + evHtml;
+}
+
+function renderAllDashboard() {
+  if (!state.reading) return;
+  const r = state.reading;
+
+  renderProfileHeaderPill();
+  document.querySelectorAll<HTMLButtonElement>("#quickSchoolSwitch .mini-pill").forEach((b) => {
+    b.classList.toggle("active", b.dataset.school === state.school);
+  });
+
+  renderBanners(r);
+  renderFortuneView(r);
+  renderTopicsView(r);
+  renderProfileView(r);
+
+  // Sync context passively to MCP host if supported
+  if (state.inMcpHost && state.canUpdateContext) {
+    mcpApp
+      .updateModelContext({
+        content: [
+          {
+            type: "text",
+            text: `用户当前命盘：${r.persona.archetype} | 八字格局：${r.bazi.patternName}(${r.bazi.strengthLevel}) 喜用：${r.bazi.favorableElements.join("、")} | 今日运势：${r.today.score}分(${r.today.level}) ${r.today.masterTip}`,
+            _meta: { "com.google.antigravity/ui": { label: r.persona.archetype } },
+          } as unknown as { type: "text"; text: string },
+        ],
+      })
+      .catch(() => {});
   }
 }
 
-// ---- Boot ----
-function bindStaticUiEvents() {
-  document.querySelectorAll<HTMLButtonElement>(".tab").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      switchTab(btn.dataset.tab as "graph" | "wiki" | "tiaohou" | "ziwei");
-    });
+function switchView(view: "fortune" | "topics" | "profile") {
+  state.activeView = view;
+  document.querySelectorAll<HTMLButtonElement>(".view-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.view === view);
   });
-
-  document.querySelectorAll<HTMLButtonElement>("#galaxyFilters .pill").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.galaxyFilter = btn.dataset.galaxy as "all" | "bazi" | "ziwei" | "bridge";
-      document
-        .querySelectorAll("#galaxyFilters .pill")
-        .forEach((p) => p.classList.toggle("active", p === btn));
-    });
-  });
-
-  document.getElementById("graphSearch")?.addEventListener("input", (e) => {
-    state.graphSearch = (e.target as HTMLInputElement).value;
-  });
-
-  document.getElementById("resetGraphBtn")?.addEventListener("click", () => {
-    camX = 0;
-    camY = 0;
-    camScale = 0.92;
-  });
-
-  document.getElementById("closeDrawerBtn")?.addEventListener("click", () => {
-    document.getElementById("graphDrawer")?.classList.add("hidden");
-  });
-
-  document.getElementById("drawerOpenFullBtn")?.addEventListener("click", () => {
-    if (state.selectedNoteId) {
-      switchTab("wiki");
-      openWikiNote(state.selectedNoteId);
-    }
-  });
-
-  document.getElementById("drawerAskAiBtn")?.addEventListener("click", () => {
-    if (state.selectedNoteId) {
-      askAi(`请基于传统命理双星系 Wiki，为我深入讲解《${state.selectedNoteId}》并串联其关键关联概念。`);
-    }
-  });
-
-  document.getElementById("drawerAttachCtxBtn")?.addEventListener("click", async () => {
-    if (!state.selectedNoteId) return;
-    const note = await fetchNote(state.selectedNoteId);
-    if (note) {
-      attachContext(note.title, `【Wiki词条：${note.title}】\n\n${note.body.slice(0, 3200)}`);
-    }
-  });
-
-  document.getElementById("wikiSearch")?.addEventListener("input", (e) => {
-    state.wikiSearch = (e.target as HTMLInputElement).value;
-    renderWikiList();
-  });
-
-  document.getElementById("wikiCategoryFilter")?.addEventListener("change", (e) => {
-    state.wikiCategory = (e.target as HTMLSelectElement).value;
-    renderWikiList();
-  });
-
-  document.querySelectorAll<HTMLButtonElement>("#zwStarGroupFilter .pill").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.zwStarGroup = btn.dataset.group!;
-      document
-        .querySelectorAll("#zwStarGroupFilter .pill")
-        .forEach((p) => p.classList.toggle("active", p === btn));
-      renderZiWeiPanel();
-    });
+  document.querySelectorAll<HTMLElement>(".view-panel").forEach((p) => {
+    p.classList.toggle("active", p.id === `view-${view}`);
   });
 }
 
-async function boot() {
-  bindStaticUiEvents();
-  bindCanvasInteractions();
+async function computeAndShowReading(birth: BirthInput, school: SchoolMode) {
+  const submitBtn = document.getElementById("submitBirthBtn") as HTMLButtonElement;
+  const errEl = document.getElementById("formErrorMsg")!;
+  errEl.classList.add("hidden");
+  submitBtn.disabled = true;
+  const origText = submitBtn.textContent;
+  submitBtn.textContent = "正在校准真太阳时并推演命盘…";
 
-  // Register MCP handlers BEFORE connect() so no tool notification is missed
-  let pendingToolPayload: Record<string, unknown> | undefined;
+  try {
+    const reading = await apiComputeReading(birth, school);
+    state.birth = birth;
+    state.school = school;
+    state.reading = reading;
+    state.selectedDayIndex = 0;
+
+    saveLocalJson(STORAGE_PROFILE_KEY, { birth, school });
+
+    document.getElementById("birthFormSection")!.classList.add("hidden");
+    document.getElementById("dashboardSection")!.classList.remove("hidden");
+    document.getElementById("cancelEditBtn")!.classList.remove("hidden");
+
+    renderAllDashboard();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "排盘失败，请检查输入日期";
+    errEl.textContent = msg;
+    errEl.classList.remove("hidden");
+    document.getElementById("birthFormSection")!.classList.remove("hidden");
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = origText;
+  }
+}
+
+// ---- AI Deep Consultation Chat ----
+function renderChatThread() {
+  const thread = document.getElementById("chatThread")!;
+  const clearBtn = document.getElementById("clearChatBtn")!;
+
+  if (state.chatHistory.length === 0) {
+    thread.classList.add("hidden");
+    clearBtn.classList.add("hidden");
+    return;
+  }
+
+  thread.classList.remove("hidden");
+  clearBtn.classList.remove("hidden");
+
+  thread.innerHTML = state.chatHistory
+    .map((item) => {
+      if (item.role === "user") {
+        return `<div class="chat-msg user">${escapeHtml(item.content)}</div>`;
+      }
+      return `
+        <div class="chat-msg assistant" ${item.isError ? 'style="border-color:var(--crimson)"' : ""}>
+          ${item.meta ? `<div class="msg-meta">${escapeHtml(item.meta)}</div>` : ""}
+          <div class="msg-body">${renderMarkdown(item.content)}</div>
+        </div>
+      `;
+    })
+    .join("");
+
+  thread.scrollTop = thread.scrollHeight;
+}
+
+async function submitCustomQuestion() {
+  if (state.isAsking || !state.birth || !state.reading) return;
+  const inputEl = document.getElementById("customQuestionInput") as HTMLTextAreaElement;
+  const question = inputEl.value.trim();
+  if (!question) {
+    inputEl.focus();
+    return;
+  }
+
+  if (!hasConfiguredLlm()) {
+    state.pendingQuestionAfterAuth = question;
+    openLlmModal();
+    return;
+  }
+
+  state.isAsking = true;
+  const askBtn = document.getElementById("askAiSubmitBtn") as HTMLButtonElement;
+  askBtn.disabled = true;
+  askBtn.textContent = "推演中…";
+
+  const priorHistory = state.chatHistory
+    .filter((m) => !m.isError)
+    .map((m) => ({ role: m.role, content: m.content }));
+
+  state.chatHistory.push({ role: "user", content: question });
+  state.chatHistory.push({
+    role: "assistant",
+    content: "正在结合你的精准八字、中州紫微十二宫与幕后经典原典推演中，请稍候…",
+    meta: "知机推演引擎",
+  });
+  inputEl.value = "";
+  renderChatThread();
+
+  try {
+    const res = await apiAskQuestion(
+      state.birth,
+      state.school,
+      question,
+      priorHistory,
+      buildLlmPayload()
+    );
+    state.chatHistory[state.chatHistory.length - 1] = {
+      role: "assistant",
+      content: res.answer,
+      meta: `推演完成 · 驱动模型：${res.modelUsed} · ${
+        state.reading.effectiveSchool === "combined"
+          ? "八字×中州紫微双轨对账"
+          : state.reading.effectiveSchool === "ziwei"
+          ? "中州派紫微斗数"
+          : "子平八字"
+      }`,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "调用失败";
+    state.chatHistory[state.chatHistory.length - 1] = {
+      role: "assistant",
+      content: `**未能完成模型调用**：${msg}\n\n你可以点击右上角【配置亲友码 / API Key】核对体验码或密钥后重试。`,
+      meta: "配置提示",
+      isError: true,
+    };
+  } finally {
+    state.isAsking = false;
+    askBtn.disabled = false;
+    askBtn.textContent = "发起命理深度解答";
+    renderChatThread();
+  }
+}
+
+async function sendQuestionToMcpHost() {
+  if (!state.inMcpHost || !state.canMessage || !state.reading) return;
+  const inputEl = document.getElementById("customQuestionInput") as HTMLTextAreaElement;
+  const q = inputEl.value.trim() || "请结合我当前的命盘、今日与本周流日运势，给我一份详尽的近期行动建议。";
+  const r = state.reading;
+  const p = r.bazi.pillars;
+  const prompt = [
+    `请基于以下【知机引擎零幻觉精算命盘与原典依据】，用现代直白语言回答我的具体问题（结论先行 + 3条可执行行动建议）：`,
+    `• 我的问题：${q}`,
+    `• 八字四柱：${p.year.gan}${p.year.zhi} ${p.month.gan}${p.month.zhi} ${p.day.gan}${p.day.zhi} ${p.time ? p.time.gan + p.time.zhi : "(三柱)"} | ${r.bazi.patternName}(${r.bazi.strengthLevel}) | 喜用五行：${r.bazi.favorableElements.join("、")}`,
+    r.ziwei
+      ? `• 中州紫微：${r.ziwei.wuXingJuName} | 命宫坐${r.ziwei.mingBranch} | 格局：${r.ziwei.patterns.join("、") || "稳健格"}`
+      : "",
+    `• 今日运势（${r.today.dateYmd} ${r.today.dayGanZhi}）：${r.today.score}分(${r.today.level}) ${r.today.masterTip}`,
+    `• 原典依据：${r.evidences.map((e) => `【${e.source}】${e.excerpt}`).join("；")}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  await mcpApp.sendMessage({
+    role: "user",
+    content: [{ type: "text", text: prompt }],
+  });
+  inputEl.value = "";
+}
+
+// ---- BYOK & Invite Code Modal ----
+function openLlmModal() {
+  const modal = document.getElementById("llmModalBackdrop")!;
+  syncModalInputsFromSettings();
+  modal.classList.remove("hidden");
+}
+
+function closeLlmModal() {
+  document.getElementById("llmModalBackdrop")!.classList.add("hidden");
+  state.pendingQuestionAfterAuth = "";
+}
+
+function syncModalInputsFromSettings() {
+  const s = state.llmSettings;
+  switchModalAuthTab(s.mode);
+  (document.getElementById("inviteCodeInput") as HTMLInputElement).value = s.inviteCode;
+  (document.getElementById("providerSelect") as HTMLSelectElement).value = s.provider;
+  (document.getElementById("apiKeyInput") as HTMLInputElement).value = s.apiKey;
+  (document.getElementById("baseUrlInput") as HTMLInputElement).value =
+    s.baseUrl || "https://api.deepseek.com/v1";
+  (document.getElementById("modelNameInput") as HTMLInputElement).value =
+    s.model || DEFAULT_MODELS[s.provider];
+  document
+    .getElementById("baseUrlFieldWrap")!
+    .classList.toggle("hidden", s.provider !== "openai");
+
+  const hintEl = document.getElementById("serverInviteStatusHint")!;
+  hintEl.textContent = state.hasServerInviteMode
+    ? "✓ 站长已在云端开启亲友免 Key 专线，输入口令即可直接对话。"
+    : "注：若你是站长本人，可在 Cloudflare Workers 环境变量中设置 INVITE_CODE 与 GEMINI_API_KEY 开启亲友免 Key 模式；也可切换到右侧填入自己的 API Key。";
+}
+
+function switchModalAuthTab(mode: "invite" | "byok") {
+  state.llmSettings.mode = mode;
+  document.querySelectorAll<HTMLButtonElement>("#authModeTabs .seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.auth === mode);
+  });
+  document.getElementById("inviteAuthPane")!.classList.toggle("hidden", mode !== "invite");
+  document.getElementById("byokAuthPane")!.classList.toggle("hidden", mode !== "byok");
+}
+
+// ---- Event Bindings ----
+function bindEvents() {
+  // Calendar toggle
+  document.querySelectorAll<HTMLButtonElement>("#calendarToggle .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.formCalendar = btn.dataset.cal as CalendarType;
+      document
+        .querySelectorAll("#calendarToggle .seg-btn")
+        .forEach((b) => b.classList.toggle("active", b === btn));
+      document
+        .getElementById("leapMonthWrap")!
+        .classList.toggle("hidden", state.formCalendar !== "lunar");
+      updateDayOptions();
+    });
+  });
+
+  // Gender toggle
+  document.querySelectorAll<HTMLButtonElement>("#genderToggle .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.formGender = btn.dataset.gender as Gender;
+      document
+        .querySelectorAll("#genderToggle .seg-btn")
+        .forEach((b) => b.classList.toggle("active", b === btn));
+    });
+  });
+
+  document.getElementById("yearSelect")?.addEventListener("change", () => updateDayOptions());
+  document.getElementById("monthSelect")?.addEventListener("change", () => updateDayOptions());
+
+  // Unknown birth time toggle
+  document.getElementById("unknownTimeCheck")?.addEventListener("change", (e) => {
+    const unknown = (e.target as HTMLInputElement).checked;
+    toggleTimeSelectsVisibility(!unknown);
+  });
+
+  // Form school choice
+  document.querySelectorAll<HTMLButtonElement>("#formSchoolGroup .school-choice").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.formSchool = btn.dataset.school as SchoolMode;
+      document
+        .querySelectorAll("#formSchoolGroup .school-choice")
+        .forEach((b) => b.classList.toggle("active", b === btn));
+    });
+  });
+
+  // Sample Demo button
+  document.getElementById("trySampleBtn")?.addEventListener("click", () => {
+    const sampleBirth: BirthInput = {
+      calendar: "solar",
+      year: 1995,
+      month: 8,
+      day: 12,
+      hour: 9,
+      minute: 30,
+      gender: "male",
+      city: state.cities.includes("深圳") ? "深圳" : state.cities[0],
+      boardType: "tian",
+    };
+    syncFormFromBirth(sampleBirth, "combined");
+    computeAndShowReading(sampleBirth, "combined");
+  });
+
+  // Submit birth form
+  document.getElementById("birthForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const { birth, school } = readBirthFromForm();
+    computeAndShowReading(birth, school);
+  });
+
+  // Edit profile pill & cancel edit
+  document.getElementById("profileSummaryBtn")?.addEventListener("click", () => {
+    if (state.birth) syncFormFromBirth(state.birth, state.school);
+    document.getElementById("birthFormSection")!.classList.remove("hidden");
+    document.getElementById("dashboardSection")!.classList.add("hidden");
+  });
+
+  document.getElementById("cancelEditBtn")?.addEventListener("click", () => {
+    if (!state.reading) return;
+    document.getElementById("birthFormSection")!.classList.add("hidden");
+    document.getElementById("dashboardSection")!.classList.remove("hidden");
+  });
+
+  // Dashboard View Tabs
+  document.querySelectorAll<HTMLButtonElement>(".view-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      switchView(btn.dataset.view as "fortune" | "topics" | "profile");
+    });
+  });
+
+  // Quick School Switcher in Dashboard
+  document.querySelectorAll<HTMLButtonElement>("#quickSchoolSwitch .mini-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!state.birth) return;
+      const nextSchool = btn.dataset.school as SchoolMode;
+      if (nextSchool === state.school) return;
+      computeAndShowReading(state.birth, nextSchool);
+    });
+  });
+
+  // 5 Topic buttons
+  document.querySelectorAll<HTMLButtonElement>("#topicSelector .topic-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.selectedTopic = btn.dataset.topic as Exclude<TopicKey, "custom">;
+      if (state.reading) renderTopicsView(state.reading);
+    });
+  });
+
+  // Quick Prompt Chips
+  document.querySelectorAll<HTMLButtonElement>("#quickPromptChips .prompt-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const inputEl = document.getElementById("customQuestionInput") as HTMLTextAreaElement;
+      inputEl.value = chip.textContent?.trim() ?? "";
+      inputEl.focus();
+    });
+  });
+
+  // Ask AI buttons
+  document.getElementById("askAiSubmitBtn")?.addEventListener("click", () => {
+    submitCustomQuestion();
+  });
+
+  document.getElementById("customQuestionInput")?.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      submitCustomQuestion();
+    }
+  });
+
+  document.getElementById("sendToMcpHostBtn")?.addEventListener("click", () => {
+    sendQuestionToMcpHost();
+  });
+
+  document.getElementById("clearChatBtn")?.addEventListener("click", () => {
+    state.chatHistory = [];
+    renderChatThread();
+  });
+
+  // Modal open/close/save
+  document.getElementById("openLlmModalBtn")?.addEventListener("click", openLlmModal);
+  document.getElementById("configAiInlineBtn")?.addEventListener("click", openLlmModal);
+  document.getElementById("closeLlmModalBtn")?.addEventListener("click", closeLlmModal);
+  document.getElementById("cancelLlmModalBtn")?.addEventListener("click", closeLlmModal);
+
+  document.querySelectorAll<HTMLButtonElement>("#authModeTabs .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      switchModalAuthTab(btn.dataset.auth as "invite" | "byok");
+    });
+  });
+
+  document.getElementById("providerSelect")?.addEventListener("change", (e) => {
+    const prov = (e.target as HTMLSelectElement).value as LlmProvider;
+    document.getElementById("baseUrlFieldWrap")!.classList.toggle("hidden", prov !== "openai");
+    (document.getElementById("modelNameInput") as HTMLInputElement).value = DEFAULT_MODELS[prov];
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("#baseUrlPresets button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      (document.getElementById("baseUrlInput") as HTMLInputElement).value = btn.dataset.url ?? "";
+      (document.getElementById("modelNameInput") as HTMLInputElement).value =
+        btn.dataset.model ?? "";
+    });
+  });
+
+  document.getElementById("saveLlmConfigBtn")?.addEventListener("click", () => {
+    const prov = (document.getElementById("providerSelect") as HTMLSelectElement)
+      .value as LlmProvider;
+    state.llmSettings = {
+      mode: state.llmSettings.mode,
+      inviteCode: (document.getElementById("inviteCodeInput") as HTMLInputElement).value.trim(),
+      provider: prov,
+      apiKey: (document.getElementById("apiKeyInput") as HTMLInputElement).value.trim(),
+      baseUrl: (document.getElementById("baseUrlInput") as HTMLInputElement).value.trim(),
+      model:
+        (document.getElementById("modelNameInput") as HTMLInputElement).value.trim() ||
+        DEFAULT_MODELS[prov],
+    };
+    saveLocalJson(STORAGE_LLM_KEY, state.llmSettings);
+    renderLlmStatusUI();
+
+    const pendingQ = state.pendingQuestionAfterAuth;
+    closeLlmModal();
+    if (pendingQ && hasConfiguredLlm()) {
+      (document.getElementById("customQuestionInput") as HTMLTextAreaElement).value = pendingQ;
+      submitCustomQuestion();
+    }
+  });
+
+  document.getElementById("clearLlmConfigBtn")?.addEventListener("click", () => {
+    removeLocalKey(STORAGE_LLM_KEY);
+    state.llmSettings = {
+      mode: state.hasServerInviteMode ? "invite" : "byok",
+      inviteCode: "",
+      provider: "gemini",
+      apiKey: "",
+      baseUrl: "https://api.deepseek.com/v1",
+      model: "gemini-2.5-flash",
+    };
+    syncModalInputsFromSettings();
+    renderLlmStatusUI();
+  });
+}
+
+function applyMcpToolPayload(sc: Record<string, unknown> | undefined) {
+  if (!sc) return;
+  if (sc.reading && sc.birth) {
+    state.birth = sc.birth as BirthInput;
+    state.school = (sc.school as SchoolMode) ?? "combined";
+    state.reading = sc.reading as FullReadingResult;
+    syncFormFromBirth(state.birth, state.school);
+    document.getElementById("birthFormSection")!.classList.add("hidden");
+    document.getElementById("dashboardSection")!.classList.remove("hidden");
+    document.getElementById("cancelEditBtn")!.classList.remove("hidden");
+    renderAllDashboard();
+  }
+  if (sc.view === "fortune" || sc.view === "topics" || sc.view === "profile") {
+    switchView(sc.view);
+  }
+  if (typeof sc.question === "string" && sc.question.trim()) {
+    switchView("topics");
+    (document.getElementById("customQuestionInput") as HTMLTextAreaElement).value =
+      sc.question.trim();
+  }
+}
+
+async function boot() {
+  // Load saved LLM config
+  const savedLlm = loadLocalJson<StoredLlmSettings>(STORAGE_LLM_KEY);
+  if (savedLlm) {
+    state.llmSettings = { ...state.llmSettings, ...savedLlm };
+  }
+
+  // Register MCP handlers BEFORE connect()
+  let pendingPayload: Record<string, unknown> | undefined;
   mcpApp.ontoolresult = (result) => {
     const sc = result.structuredContent as Record<string, unknown> | undefined;
-    if (state.data) {
-      applyToolPayload(sc);
+    if (document.getElementById("citySelect")?.children.length) {
+      applyMcpToolPayload(sc);
     } else {
-      pendingToolPayload = sc;
+      pendingPayload = sc;
     }
   };
   mcpApp.onhostcontextchanged = (ctx) => {
@@ -1062,8 +1402,6 @@ async function boot() {
     if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
   };
 
-  // Detect MCP Host vs Standalone Browser
-  const badge = document.getElementById("modeBadge")!;
   if (window.parent !== window) {
     try {
       await Promise.race([
@@ -1077,38 +1415,43 @@ async function boot() {
       const caps = mcpApp.getHostCapabilities() as Record<string, unknown> | undefined;
       state.canMessage = Boolean(caps?.message);
       state.canUpdateContext = Boolean(caps?.updateModelContext);
-      badge.textContent = "MCP App 已联动";
     } catch {
       state.inMcpHost = false;
-      badge.textContent = "独立网页模式";
     }
-  } else {
-    state.inMcpHost = false;
-    badge.textContent = "独立网页模式";
-    if (window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
-      document.documentElement.setAttribute("data-theme", "dark");
+  } else if (window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
+    document.documentElement.setAttribute("data-theme", "dark");
+  }
+
+  const meta = await apiFetchMeta();
+  if (meta) {
+    if (Array.isArray(meta.cities) && meta.cities.length > 0) {
+      state.cities = meta.cities;
+    }
+    state.hasServerInviteMode = Boolean(meta.hasServerInviteMode);
+    if (!savedLlm && !state.hasServerInviteMode) {
+      state.llmSettings.mode = "byok";
     }
   }
 
-  state.data = await fetchBootstrap();
-  document.getElementById("subtitle")!.textContent =
-    `${state.data.stats.noteCount} 篇词条 · ${state.data.stats.edgeCount} 条双链 · 120 组调候 · 中州派四化`;
+  populateFormSelects();
+  bindEvents();
+  renderLlmStatusUI();
 
-  resizeCanvas();
-  initGraphSimulation();
-  populateWikiCategories();
-  renderWikiList();
-  renderTiaoHouPanel();
-  renderZiWeiPanel();
-  syncMcpButtonsVisibility();
+  if (pendingPayload) {
+    applyMcpToolPayload(pendingPayload);
+    return;
+  }
 
-  if (pendingToolPayload) {
-    applyToolPayload(pendingToolPayload);
+  // Restore saved user birth profile automatically so returning users see Today's Fortune immediately
+  const savedProfile = loadLocalJson<{ birth: BirthInput; school: SchoolMode }>(
+    STORAGE_PROFILE_KEY
+  );
+  if (savedProfile?.birth) {
+    syncFormFromBirth(savedProfile.birth, savedProfile.school ?? "combined");
+    await computeAndShowReading(savedProfile.birth, savedProfile.school ?? "combined");
   }
 }
 
 boot().catch((err) => {
-  console.error("Failed to boot Mingli Wiki App:", err);
-  const badge = document.getElementById("modeBadge");
-  if (badge) badge.textContent = "加载失败";
+  console.error("Failed to boot Mingli Destiny Advisor:", err);
 });

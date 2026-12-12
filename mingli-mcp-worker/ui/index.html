@@ -3,129 +3,352 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>传统命理双星系 Wiki · 子平八字 × 中州派紫微斗数</title>
+    <title>知机 · 个人命运决策顾问（子平八字 × 中州派紫微斗数）</title>
   </head>
   <body>
     <div id="app">
+      <!-- Top Navigation Bar -->
       <header class="topbar">
         <div class="brand">
-          <span class="brand-dot"></span>
+          <div class="brand-emblem">知</div>
           <div class="brand-text">
-            <h1>传统命理双星系 Wiki</h1>
-            <span id="subtitle" class="subtitle">子平四大经典 × 中州派紫微斗数</span>
+            <h1>知机 · 个人命运决策顾问</h1>
+            <span class="subtitle">子平四大经典 × 王亭之中州派紫微 · 幕后推演引擎</span>
           </div>
         </div>
-        <nav class="tabs" role="tablist">
-          <button class="tab active" data-tab="graph">双星系图谱</button>
-          <button class="tab" data-tab="wiki">词条知识库</button>
-          <button class="tab" data-tab="tiaohou">穷通调候</button>
-          <button class="tab" data-tab="ziwei">中州紫微</button>
-        </nav>
-        <div class="mode-badge" id="modeBadge">连接中…</div>
+
+        <div class="topbar-actions">
+          <button id="profileSummaryBtn" class="profile-pill hidden" title="点击修改生辰与出生地">
+            <span id="profileSummaryText">未设置生辰</span>
+            <span class="pill-edit">修改</span>
+          </button>
+
+          <button id="openLlmModalBtn" class="llm-btn" title="配置亲友体验码或自填大模型 API Key">
+            <span class="status-dot" id="llmStatusDot"></span>
+            <span id="llmStatusText">AI 深度问答设置</span>
+          </button>
+        </div>
       </header>
 
-      <main class="workspace">
-        <!-- TAB 1: Interactive Dual-Galaxy Graph -->
-        <section id="panel-graph" class="panel active">
-          <div class="graph-toolbar">
-            <div class="filter-pills" id="galaxyFilters">
-              <button class="pill active" data-galaxy="all">全部星团</button>
-              <button class="pill" data-galaxy="bazi">子平八字</button>
-              <button class="pill" data-galaxy="ziwei">中州派紫微</button>
-              <button class="pill" data-galaxy="bridge">跨体系桥梁</button>
+      <main class="main-scroll">
+        <div class="container">
+          <!-- 1. Birth Profile Form Card (Shown on first visit or when editing) -->
+          <section id="birthFormSection" class="card onboarding-card">
+            <div class="onboarding-header">
+              <div>
+                <span class="eyebrow">专属定制 · 无需填写 API Key 即可排盘测算</span>
+                <h2>输入你的出生时空档案</h2>
+                <p class="muted">
+                  系统将自动完成出生地经度真太阳时与历史夏令时校准，由幕后 71 篇经典命理知识库为你直出今日运势、本周红黑榜与专项决策建议。
+                </p>
+              </div>
+              <button id="trySampleBtn" type="button" class="btn-ghost">填入示例体验</button>
             </div>
-            <div class="graph-search-wrap">
-              <input id="graphSearch" type="search" placeholder="高亮搜索词条（如 天乙贵人 / 紫微 / 调候）…" />
-              <button id="resetGraphBtn" class="btn-subtle" title="重置视角">重置视角</button>
-            </div>
-          </div>
-          <div class="graph-stage">
-            <canvas id="graphCanvas"></canvas>
-            <div class="graph-legend" id="graphLegend"></div>
-            <aside class="graph-drawer hidden" id="graphDrawer">
-              <div class="drawer-header">
-                <span class="cat-badge" id="drawerCat"></span>
-                <button class="icon-btn" id="closeDrawerBtn" aria-label="关闭">✕</button>
-              </div>
-              <h2 id="drawerTitle"></h2>
-              <p class="drawer-meta" id="drawerMeta"></p>
-              <p class="drawer-summary" id="drawerSummary"></p>
-              <div class="drawer-actions">
-                <button class="btn-primary" id="drawerOpenFullBtn">阅读完整词条</button>
-                <button class="btn-accent mcp-only hidden" id="drawerAskAiBtn">发给 AI 深度解读</button>
-                <button class="btn-subtle mcp-only-ctx hidden" id="drawerAttachCtxBtn">加入下句上下文</button>
-              </div>
-              <div class="drawer-links">
-                <h4>关联双链</h4>
-                <div id="drawerNeighborPills" class="link-pills"></div>
-              </div>
-            </aside>
-          </div>
-        </section>
 
-        <!-- TAB 2: Full Wiki Reader & Search -->
-        <section id="panel-wiki" class="panel">
-          <div class="wiki-layout">
-            <aside class="wiki-sidebar">
-              <div class="wiki-search-box">
-                <input id="wikiSearch" type="search" placeholder="全文检索 71 篇词条 / 别名 / 标签…" />
-                <select id="wikiCategoryFilter">
-                  <option value="all">全部分类（71篇）</option>
-                </select>
+            <form id="birthForm" class="birth-form">
+              <div class="form-row">
+                <div class="field">
+                  <label>出生历法</label>
+                  <div class="segmented" id="calendarToggle">
+                    <button type="button" class="seg-btn active" data-cal="solar">公历（阳历）</button>
+                    <button type="button" class="seg-btn" data-cal="lunar">农历（阴历）</button>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label>性别（起大运顺逆必选）</label>
+                  <div class="segmented" id="genderToggle">
+                    <button type="button" class="seg-btn active" data-gender="male">男（乾造）</button>
+                    <button type="button" class="seg-btn" data-gender="female">女（坤造）</button>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="citySelect">出生地点（校准真太阳时/夏令时）</label>
+                  <select id="citySelect"></select>
+                </div>
               </div>
-              <div id="wikiList" class="wiki-list"></div>
-            </aside>
-            <article class="wiki-reader" id="wikiReader">
-              <div class="empty-state">请从左侧选择一篇词条，或在图谱中点击节点开始阅读。</div>
-            </article>
-          </div>
-        </section>
 
-        <!-- TAB 3: Qiongtong Baojian 120 TiaoHou Lookup -->
-        <section id="panel-tiaohou" class="panel">
-          <div class="tool-container">
-            <div class="tool-hero">
-              <h2>《穷通宝鉴》十干十二月调候用神速查 × 《滴天髓》十干体象</h2>
-              <p>选择任意日干与出生月令，即时获取气候调候首选用神与十干体象原诀。</p>
-            </div>
-            <div class="selector-group">
-              <div class="selector-label">选择日主天干</div>
-              <div class="chip-grid stems" id="thStemGrid"></div>
-            </div>
-            <div class="selector-group">
-              <div class="selector-label">选择出生月令</div>
-              <div class="chip-grid months" id="thMonthGrid"></div>
-            </div>
-            <div class="result-card" id="thResultCard"></div>
-          </div>
-        </section>
+              <div class="form-row">
+                <div class="field">
+                  <label for="yearSelect">出生年份</label>
+                  <select id="yearSelect"></select>
+                </div>
+                <div class="field">
+                  <label for="monthSelect">
+                    出生月份
+                    <label id="leapMonthWrap" class="inline-check hidden">
+                      <input type="checkbox" id="isLeapMonthCheck" />
+                      <span>闰月</span>
+                    </label>
+                  </label>
+                  <select id="monthSelect"></select>
+                </div>
+                <div class="field">
+                  <label for="daySelect">出生日期</label>
+                  <select id="daySelect"></select>
+                </div>
+              </div>
 
-        <!-- TAB 4: Zhongzhou Zi Wei Dou Shu Reference -->
-        <section id="panel-ziwei" class="panel">
-          <div class="tool-container">
-            <div class="tool-hero">
-              <h2>中州派紫微斗数速查台（王亭之体系）</h2>
-              <p>含中州派独门十干四化（戊干太阳化科、庚干天府化科、壬干天府化科）及十四正曜庙陷喜忌。</p>
-            </div>
-            <div class="selector-group">
-              <div class="selector-label">选择年干 / 大限宫干 / 流年干查看四化</div>
-              <div class="chip-grid stems" id="zwStemGrid"></div>
-            </div>
-            <div class="result-card" id="zwSihuaCard"></div>
+              <div class="form-row time-row">
+                <div class="field" id="hourFieldWrap">
+                  <label for="hourSelect">出生小时（24小时制）</label>
+                  <select id="hourSelect"></select>
+                </div>
+                <div class="field" id="minuteFieldWrap">
+                  <label for="minuteSelect">出生分钟</label>
+                  <select id="minuteSelect"></select>
+                </div>
+                <div class="field unknown-time-field">
+                  <label class="checkbox-card">
+                    <input type="checkbox" id="unknownTimeCheck" />
+                    <span>不知道具体出生时间（自动启用八字三柱精算）</span>
+                  </label>
+                </div>
+              </div>
 
-            <div class="section-bar">
-              <h3>十四正曜速查</h3>
-              <div class="filter-pills" id="zwStarGroupFilter">
-                <button class="pill active" data-group="all">全部十四曜</button>
-                <button class="pill" data-group="紫微系">紫微星系（6）</button>
-                <button class="pill" data-group="天府系">天府星系（8）</button>
+              <div class="form-row">
+                <div class="field full-width">
+                  <label>推演流派体系（生成后也可随时切换对比）</label>
+                  <div class="school-cards" id="formSchoolGroup">
+                    <button type="button" class="school-choice active" data-school="combined">
+                      <strong>双轨合参（推荐）</strong>
+                      <span>子平八字定大势喜忌 × 中州紫微察十二宫细节</span>
+                    </button>
+                    <button type="button" class="school-choice" data-school="bazi">
+                      <strong>纯子平八字</strong>
+                      <span>依《穷通宝鉴》《滴天髓》《三命通会》推演</span>
+                    </button>
+                    <button type="button" class="school-choice" data-school="ziwei">
+                      <strong>纯中州派紫微斗数</strong>
+                      <span>依香港王亭之体系（独门四化与借星安宫）推演</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="formErrorMsg" class="alert-error hidden"></div>
+
+              <div class="form-submit-row">
+                <button type="button" id="cancelEditBtn" class="btn-subtle hidden">返回当前报告</button>
+                <button type="submit" id="submitBirthBtn" class="btn-primary btn-large">
+                  立即生成我的专属运势与决策报告
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <!-- 2. Main Destiny Advisor Dashboard (Shown once reading is computed) -->
+          <div id="dashboardSection" class="dashboard hidden">
+            <!-- School Switcher & Calibration Notices -->
+            <div class="control-strip">
+              <div class="view-tabs" role="tablist">
+                <button type="button" class="view-tab active" data-view="fortune">今日 · 本周运势</button>
+                <button type="button" class="view-tab" data-view="topics">一事一断 · 问事解答</button>
+                <button type="button" class="view-tab" data-view="profile">本命画像 · 原典依据</button>
+              </div>
+
+              <div class="school-quick-switch" id="quickSchoolSwitch">
+                <span class="switch-label">流派视角：</span>
+                <button type="button" class="mini-pill active" data-school="combined">双轨合参</button>
+                <button type="button" class="mini-pill" data-school="bazi">子平八字</button>
+                <button type="button" class="mini-pill" data-school="ziwei">中州紫微</button>
               </div>
             </div>
-            <div class="star-grid" id="zwStarGrid"></div>
+
+            <!-- Conditional Downgrade or Boundary Shichen Calibration Banner -->
+            <div id="downgradeBanner" class="banner banner-info hidden"></div>
+            <div id="boundaryBanner" class="banner banner-gold hidden"></div>
+
+            <!-- VIEW 1: Today & This Week's Fortune -->
+            <section id="view-fortune" class="view-panel active">
+              <!-- Hero Today Fortune Card -->
+              <div class="card hero-today-card" id="todayCard"></div>
+
+              <!-- Weekly 7-Day Rhythm Card -->
+              <div class="card weekly-card">
+                <div class="section-head">
+                  <div>
+                    <span class="eyebrow">未来 7 天流日气机推演</span>
+                    <h3>本周运势节奏与红黑榜导航</h3>
+                  </div>
+                  <span id="weeklyAvgBadge" class="score-tag"></span>
+                </div>
+                <p id="weeklySummaryText" class="lead-text"></p>
+
+                <div class="red-black-grid" id="redBlackGrid"></div>
+
+                <div class="weekly-bars-wrap">
+                  <div class="bars-caption">点击任意一天查看当日详细宜忌与流日飞星：</div>
+                  <div class="weekly-bars" id="weeklyBars"></div>
+                </div>
+
+                <div id="selectedDayDetail" class="day-detail-box"></div>
+              </div>
+            </section>
+
+            <!-- VIEW 2: Specific Topic Readings & Custom AI Consultation -->
+            <section id="view-topics" class="view-panel">
+              <div class="card topics-card">
+                <div class="section-head">
+                  <div>
+                    <span class="eyebrow">免填 API Key · 基于你的命盘即点即答</span>
+                    <h3>专项决策锦囊（点击切换事项）</h3>
+                  </div>
+                </div>
+
+                <div class="topic-Buttons" id="topicSelector">
+                  <button type="button" class="topic-btn active" data-topic="year">📅 今年流年大势</button>
+                  <button type="button" class="topic-btn" data-topic="career">🚀 事业跳槽创业</button>
+                  <button type="button" class="topic-btn" data-topic="wealth">💰 财运搞钱守财</button>
+                  <button type="button" class="topic-btn" data-topic="love">❤️ 感情正缘相处</button>
+                  <button type="button" class="topic-btn" data-topic="timing">🧭 近期 7 日择日</button>
+                </div>
+
+                <div id="topicResultBox" class="topic-result-box"></div>
+              </div>
+
+              <!-- Custom Question AI Deep Consultation -->
+              <div class="card ai-chat-card">
+                <div class="section-head">
+                  <div>
+                    <span class="eyebrow">针对你眼前的具体抉择 · 零排盘幻觉深度推演</span>
+                    <h3>AI 一事一断深度问答</h3>
+                  </div>
+                  <div class="chat-head-actions">
+                    <button type="button" id="clearChatBtn" class="btn-ghost btn-sm hidden">清空对话</button>
+                    <button type="button" id="configAiInlineBtn" class="btn-subtle btn-sm">配置亲友码 / API Key</button>
+                  </div>
+                </div>
+
+                <p class="muted small-note">
+                  系统会将你精准校对好的八字四柱、中州紫微十二宫、未来 7 日流日数据及命中的经典原典条文一并注入大模型，彻底杜绝通用 AI 算错干支胡编乱造。
+                </p>
+
+                <div class="quick-prompts" id="quickPromptChips">
+                  <button type="button" class="prompt-chip">结合我当前大运和今年流年，换工作还是稳守现职更明智？</button>
+                  <button type="button" class="prompt-chip">我今年在搞钱和投资理财上最大的机会点与破财雷区是什么？</button>
+                  <button type="button" class="prompt-chip">我的正缘伴侣大概是什么性格特质？近期感情沟通要注意什么？</button>
+                  <button type="button" class="prompt-chip">未来一周我有一次重要谈判签约，选哪天推进胜算最高、怎么沟通？</button>
+                </div>
+
+                <div id="chatThread" class="chat-thread hidden"></div>
+
+                <div class="chat-input-box">
+                  <textarea
+                    id="customQuestionInput"
+                    rows="3"
+                    placeholder="描述你正在纠结的具体事情（例如：手头有一个去新行业带团队的机会，薪资涨15%但压力大，适合我今年的运势吗？）…"
+                  ></textarea>
+                  <div class="chat-submit-bar">
+                    <span id="chatAuthHint" class="muted tiny"></span>
+                    <div class="chat-btns">
+                      <button type="button" id="sendToMcpHostBtn" class="btn-subtle hidden">
+                        发给当前 AI 宿主解答
+                      </button>
+                      <button type="button" id="askAiSubmitBtn" class="btn-primary">
+                        发起命理深度解答
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- VIEW 3: Personal Natal Persona & Collapsible Classical Evidence -->
+            <section id="view-profile" class="view-panel">
+              <div class="card persona-card" id="personaCard"></div>
+
+              <details class="card classical-drawer" id="classicalDrawer">
+                <summary class="drawer-summary-bar">
+                  <div>
+                    <strong>展开专业排盘明细与幕后原典依据</strong>
+                    <span class="muted">（含八字四柱大运、中州派紫微十二宫盘及《穷通》《滴天》《三命》《王亭之讲义》引用）</span>
+                  </div>
+                  <span class="chevron">▾</span>
+                </summary>
+                <div class="drawer-body" id="classicalDrawerBody"></div>
+              </details>
+            </section>
           </div>
-        </section>
+        </div>
       </main>
+
+      <!-- Modal: BYOK API Key & Friends Invite Code Settings -->
+      <div id="llmModalBackdrop" class="modal-backdrop hidden">
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="llmModalTitle">
+          <div class="modal-header">
+            <h3 id="llmModalTitle">开启 AI 一事一断深度问答（可选）</h3>
+            <button type="button" id="closeLlmModalBtn" class="icon-btn" aria-label="关闭">✕</button>
+          </div>
+
+          <p class="muted small-note">
+            提示：<strong>今日运势、本周红黑榜与五大专项决策锦囊无需配置即可免费使用</strong>。如需针对你个人的具体事件自由提问追问，可任选以下一种方式：
+          </p>
+
+          <div class="segmented modal-tabs" id="authModeTabs">
+            <button type="button" class="seg-btn active" data-auth="invite">🎁 亲友免 Key 体验码</button>
+            <button type="button" class="seg-btn" data-auth="byok">🔑 填写自有大模型 API Key</button>
+          </div>
+
+          <!-- Pane A: Invite Code -->
+          <div id="inviteAuthPane" class="auth-pane">
+            <div class="field">
+              <label for="inviteCodeInput">输入站长分享的亲友体验口令</label>
+              <input
+                type="password"
+                id="inviteCodeInput"
+                placeholder="输入亲友专属口令，免去申请 API Key…"
+                autocomplete="off"
+              />
+              <span class="field-hint" id="serverInviteStatusHint"></span>
+            </div>
+          </div>
+
+          <!-- Pane B: BYOK -->
+          <div id="byokAuthPane" class="auth-pane hidden">
+            <div class="field">
+              <label for="providerSelect">选择大模型服务商</label>
+              <select id="providerSelect">
+                <option value="gemini">Google Gemini（推荐 · Google AI Studio 可免费获取）</option>
+                <option value="openai">DeepSeek / OpenAI 兼容接口（硅基流动 / Kimi / 千问 / OpenRouter）</option>
+                <option value="anthropic">Anthropic Claude</option>
+              </select>
+            </div>
+
+            <div class="field hidden" id="baseUrlFieldWrap">
+              <label for="baseUrlInput">API Base URL</label>
+              <input type="url" id="baseUrlInput" placeholder="https://api.deepseek.com/v1" />
+              <div class="preset-links" id="baseUrlPresets">
+                <button type="button" data-url="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
+                <button type="button" data-url="https://api.openai.com/v1" data-model="gpt-4o-mini">OpenAI</button>
+                <button type="button" data-url="https://api.siliconflow.cn/v1" data-model="deepseek-ai/DeepSeek-V3">硅基流动</button>
+                <button type="button" data-url="https://openrouter.ai/api/v1" data-model="deepseek/deepseek-chat">OpenRouter</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="apiKeyInput">API Key（仅存储于你本地浏览器，服务端零留存）</label>
+              <input type="password" id="apiKeyInput" placeholder="粘贴你的 API Key…" autocomplete="off" />
+            </div>
+
+            <div class="field">
+              <label for="modelNameInput">模型名称（可自定义修改）</label>
+              <input type="text" id="modelNameInput" placeholder="gemini-2.5-flash" />
+            </div>
+          </div>
+
+          <div class="modal-footer">
+            <button type="button" id="clearLlmConfigBtn" class="btn-ghost">清除本地配置</button>
+            <div class="modal-footer-right">
+              <button type="button" id="cancelLlmModalBtn" class="btn-subtle">取消</button>
+              <button type="button" id="saveLlmConfigBtn" class="btn-primary">保存并启用</button>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
