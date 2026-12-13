@@ -28,7 +28,7 @@ function resolveCredentials(cfg: LlmConfigInput, env: WorkerEnv): {
     const provider = cfg.provider ?? "gemini";
     const defaultModel =
       provider === "gemini"
-        ? "gemini-2.5-flash"
+        ? "gemini-3.5-flash-lite"
         : provider === "anthropic"
         ? "claude-3-7-sonnet-latest"
         : "deepseek-chat";
@@ -70,7 +70,7 @@ function resolveCredentials(cfg: LlmConfigInput, env: WorkerEnv): {
         ? "https://api.anthropic.com/v1"
         : "https://api.deepseek.com/v1";
     const defaultModel =
-      provider === "gemini" ? "gemini-2.5-flash" : "deepseek-chat";
+      provider === "gemini" ? "gemini-3.5-flash-lite" : "deepseek-chat";
     return {
       provider,
       apiKey: serverKey,

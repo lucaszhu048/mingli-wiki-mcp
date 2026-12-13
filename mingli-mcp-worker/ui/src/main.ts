@@ -73,7 +73,7 @@ const SHICHEN_LABELS = [
 ];
 
 const DEFAULT_MODELS: Record<LlmProvider, string> = {
-  gemini: "gemini-2.5-flash",
+  gemini: "gemini-3.5-flash-lite",
   openai: "deepseek-chat",
   anthropic: "claude-3-7-sonnet-latest",
 };
@@ -105,7 +105,7 @@ const state = {
     provider: "gemini",
     apiKey: "",
     baseUrl: "https://api.deepseek.com/v1",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.5-flash-lite",
   } as StoredLlmSettings,
   chatHistory: [] as ChatItem[],
   isAsking: false,
@@ -1592,7 +1592,7 @@ function bindEvents() {
       provider: "gemini",
       apiKey: "",
       baseUrl: "https://api.deepseek.com/v1",
-      model: "gemini-2.5-flash",
+      model: "gemini-3.5-flash-lite",
     };
     syncModalInputsFromSettings();
     renderLlmStatusUI();
