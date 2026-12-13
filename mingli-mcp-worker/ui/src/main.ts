@@ -451,6 +451,14 @@ function syncFormFromBirth(birth: BirthInput, school: SchoolMode) {
     );
   }
 
+  const schoolLabels: Record<SchoolMode, string> = {
+    combined: "双轨合参（推荐）",
+    bazi: "纯子平八字",
+    ziwei: "纯中州派紫微斗数",
+  };
+  const schoolLabelEl = document.getElementById("selectedSchoolLabel");
+  if (schoolLabelEl) schoolLabelEl.textContent = schoolLabels[school];
+
   document.querySelectorAll<HTMLButtonElement>("#formSchoolGroup .school-choice").forEach((b) => {
     b.classList.toggle("active", b.dataset.school === school);
   });
@@ -563,7 +571,7 @@ function renderLlmStatusUI() {
 function renderBanners(r: FullReadingResult) {
   const downEl = document.getElementById("downgradeBanner")!;
   if (r.downgradeNotice) {
-    downEl.textContent = `ℹ️ ${r.downgradeNotice}`;
+    downEl.textContent = r.downgradeNotice;
     downEl.classList.remove("hidden");
   } else {
     downEl.classList.add("hidden");
@@ -578,7 +586,7 @@ function renderBanners(r: FullReadingResult) {
     const curBoard = state.birth?.boardType ?? "tian";
     boundEl.innerHTML = `
       <div>
-        <strong>⏱️ 中州派交界时辰校盘提示：</strong>
+        <strong>中州派交界时辰校盘提示：</strong>
         你的真太阳时（${escapeHtml(r.calibration.trueSolarYmdHm)}）处于【${escapeHtml(r.calibration.shichenBranch)}时·${posStr}】。若觉得默认天盘与你性格不符，可切换天地人三盘核对：
       </div>
       <div class="board-btns">
@@ -601,70 +609,205 @@ function renderBanners(r: FullReadingResult) {
   }
 }
 
+const ZIWEI_BRANCH_POS: Record<string, [number, number]> = {
+  巳: [1, 1], 午: [2, 1], 未: [3, 1], 申: [4, 1],
+  辰: [1, 2],                         酉: [4, 2],
+  卯: [1, 3],                         戌: [4, 3],
+  寅: [1, 4], 丑: [2, 4], 子: [3, 4], 亥: [4, 4],
+};
+
+function renderNatalSquareBoardHtml(r: FullReadingResult, includeHeader = true): string {
+  const bz = r.bazi;
+  const pillars = [
+    { label: "年柱", p: bz.pillars.year },
+    { label: "月柱", p: bz.pillars.month },
+    { label: "日柱", p: bz.pillars.day },
+    { label: "时柱", p: bz.pillars.time },
+  ];
+
+  if (!r.ziwei) {
+    const headerHtml = includeHeader
+      ? `
+        <div class="natal-board-header">
+          <h3>本命四柱排盘</h3>
+          <span class="natal-board-meta">${escapeHtml(bz.patternName)} · ${escapeHtml(bz.strengthLevel)} · 真太阳时已校</span>
+        </div>
+      `
+      : "";
+    return `
+      ${headerHtml}
+      <table class="bazi-table">
+        <thead>
+          <tr>${pillars.map((c) => `<th>${escapeHtml(c.label)}</th>`).join("")}</tr>
+        </thead>
+        <tbody>
+          <tr>${pillars.map((c) => `<td>${c.p ? escapeHtml(c.p.tenGod) : "—"}</td>`).join("")}</tr>
+          <tr>${pillars.map((c) => `<td class="gz-big">${c.p ? escapeHtml(c.p.gan + c.p.zhi) : "时辰未知"}</td>`).join("")}</tr>
+          <tr>${pillars.map((c) => `<td>藏干：${c.p ? escapeHtml(c.p.hidden.join("·")) : "—"}<br/><span class="tiny muted">${c.p ? escapeHtml(c.p.nayin) : ""}</span></td>`).join("")}</tr>
+        </tbody>
+      </table>
+      <div class="day-detail-box">
+        <div><strong>扶抑喜用：</strong>${escapeHtml(bz.favorableElements.join("、"))} &nbsp;|&nbsp; <strong>空亡：</strong>${escapeHtml(bz.kongWang.join(""))}</div>
+        <div class="tiny muted" style="margin-top:6px">大运序列：${bz.daYunList.map((d) => `${escapeHtml(d.ganZhi)}(${d.startAge}岁)`).join(" → ")}</div>
+      </div>
+    `;
+  }
+
+  const zw = r.ziwei;
+  const boardLabel = zw.boardType === "di" ? "地盘" : zw.boardType === "ren" ? "人盘" : "天盘";
+  const headerHtml = includeHeader
+    ? `
+      <div class="natal-board-header">
+        <h3>本命紫微十二宫方盘</h3>
+        <span class="natal-board-meta">中州派 · ${escapeHtml(zw.wuXingJuName)} · ${boardLabel}</span>
+      </div>
+    `
+    : "";
+
+  const palaceCellsHtml = zw.palaces
+    .map((pal) => {
+      const [col, row] = ZIWEI_BRANCH_POS[pal.branch] ?? [1, 1];
+      const isMing = pal.palaceName === "命宫";
+      const isEmpty = pal.majorStars.length === 0;
+      const eff = isEmpty ? pal.borrowedMajorStars : pal.majorStars;
+      const effAuxSha = isEmpty
+        ? [
+            ...pal.auxStars,
+            ...pal.shaStars,
+            ...pal.borrowedAuxStars.map((x) => `${x}借`),
+            ...pal.borrowedShaStars.map((x) => `${x}借`),
+          ]
+        : [...pal.auxStars, ...pal.shaStars];
+      const starLine = eff
+        .map(
+          (s) =>
+            `<span>${escapeHtml(s.name)}<small class="muted">${escapeHtml(s.brightness)}${s.sihua ? "·" + escapeHtml(s.sihua) : ""}</small></span>`
+        )
+        .join(" ");
+      return `
+        <div class="zw-palace-cell ${isMing ? "is-ming" : ""}" data-branch="${escapeHtml(pal.branch)}" style="grid-column:${col};grid-row:${row}">
+          <div>
+            <div class="zw-branch-top">${escapeHtml(pal.stem + pal.branch)}</div>
+            <span class="zw-palace-tag">${escapeHtml(pal.palaceName)}${pal.isBodyPalace ? "·身" : ""}</span>
+          </div>
+          <div class="zw-major-stars">${starLine || "空宫"}${isEmpty && eff.length ? ' <span class="tiny muted">[借]</span>' : ""}</div>
+          <div class="zw-aux-stars">${escapeHtml(effAuxSha.slice(0, 6).join(" "))}</div>
+          <div class="zw-cell-foot">
+            <span>${pal.daXianRange[0]}-${pal.daXianRange[1]}岁</span>
+            <span>${escapeHtml(pal.branch)}宫</span>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  const centerHtml = `
+    <div class="zw-center-court">
+      <div>
+        <h4 class="court-title">${escapeHtml(zw.wuXingJuName)}</h4>
+        <div class="court-sub">${escapeHtml(bz.patternName)} · ${escapeHtml(bz.strengthLevel)}</div>
+      </div>
+      <div class="court-pillars">
+        ${pillars
+          .map(
+            (c) => `
+          <div class="court-pillar-col">
+            <span class="court-pillar-label">${escapeHtml(c.label)}</span>
+            <span class="court-pillar-gz">${c.p ? escapeHtml(c.p.gan + c.p.zhi) : "—"}</span>
+          </div>
+        `
+          )
+          .join("")}
+      </div>
+      <div class="court-kv">
+        <strong>生年四化</strong>
+        ${escapeHtml(zw.yearSihua.lu)}禄 · ${escapeHtml(zw.yearSihua.quan)}权 · ${escapeHtml(zw.yearSihua.ke)}科 · ${escapeHtml(zw.yearSihua.ji)}忌
+      </div>
+      <div class="court-kv">
+        <strong>扶抑喜用</strong>
+        ${escapeHtml(bz.favorableElements.join("、"))} · ${escapeHtml(r.calibration.city.replace(/（.*）/, ""))}
+      </div>
+      <span class="court-seal" aria-hidden="true">知机</span>
+    </div>
+  `;
+
+  return `
+    ${headerHtml}
+    <div class="ziwei-square-board">
+      ${palaceCellsHtml}
+      ${centerHtml}
+    </div>
+  `;
+}
+
 function renderFortuneView(r: FullReadingResult) {
   const t = r.today;
-  const todayEl = document.getElementById("todayCard")!;
+  const almanacEl = document.getElementById("liveAlmanacText");
+  if (almanacEl) {
+    almanacEl.textContent = `${t.yearGanZhi}年 · ${t.monthGanZhi}月 · ${t.dayGanZhi}日 · ${t.dateYmd.replace(/-/g, ".")}`;
+  }
 
+  const todayEl = document.getElementById("todayCard")!;
   const sigs: string[] = [
-    `流日干支：${t.dayGanZhi}（${t.baziTenGod}）`,
+    `流日：${t.dayGanZhi}（${t.baziTenGod}）`,
     t.baziIsFavorable ? "五行契合喜用" : "五行宜稳守蓄力",
   ];
   if (t.ziweiFlow) {
     sigs.push(
-      `紫微流日入【${t.ziweiFlow.liuRiOriginalPalace}宫】`,
-      `流日四化：${t.ziweiFlow.liuRiSihua.lu}禄 / ${t.ziweiFlow.liuRiSihua.ji}忌`
+      `紫微流日入${t.ziweiFlow.liuRiOriginalPalace}宫`,
+      `四化：${t.ziweiFlow.liuRiSihua.lu}禄 / ${t.ziweiFlow.liuRiSihua.ji}忌`
     );
   }
   t.baziInteractions.forEach((x) => sigs.push(x));
 
   todayEl.innerHTML = `
-    <div class="today-top">
-      <div class="today-date-meta">
-        <span class="eyebrow">今日专属运势精算 · 免 Key 实时直出</span>
-        <div class="today-date-line">${escapeHtml(t.dateYmd)} ${escapeHtml(t.weekday)} · ${escapeHtml(t.lunarStr)} · ${escapeHtml(t.yearGanZhi)}年 ${escapeHtml(t.monthGanZhi)}月 ${escapeHtml(t.dayGanZhi)}日</div>
-        <h2 class="today-headline">${escapeHtml(t.headline)}</h2>
-        <div class="signal-tags">
-          ${sigs.map((s) => `<span class="sig-tag">${escapeHtml(s)}</span>`).join("")}
-        </div>
-      </div>
-
-      <div class="score-gauge">
-        <div class="score-num" style="color:${getLevelColor(t.level)}">${t.score}<small>分</small></div>
-        <div>
-          <span class="level-badge ${getLevelClass(t.level)}">${escapeHtml(t.level)}</span>
-          <div class="tiny muted" style="margin-top:4px">综合能量指数</div>
-        </div>
-      </div>
+    <div class="slip-meta-row">
+      <span>今日气机 · ${escapeHtml(t.yearGanZhi)}年 ${escapeHtml(t.monthGanZhi)}月</span>
+      <span class="consensus-tag">${escapeHtml(t.consensusTag)}</span>
     </div>
 
-    <div class="today-master-tip">
-      <strong>💡 今日行动心法：</strong>${escapeHtml(t.masterTip)}
+    <h2 class="slip-day-hero">${escapeHtml(t.dayGanZhi)}日</h2>
+    <div class="slip-date-sub">${escapeHtml(t.dateYmd)} ${escapeHtml(t.weekday)} · ${escapeHtml(t.lunarStr)} · ${escapeHtml(t.baziTenGod)}</div>
+
+    <div class="slip-score-line">
+      <span class="score-num" style="color:${getLevelColor(t.level)}">${t.score}</span>
+      <span class="slip-score-slash">/</span>
+      <span class="slip-level-text" style="color:${getLevelColor(t.level)}">${escapeHtml(t.level)}</span>
+      <span class="source-pill source-classic">历法干支 · 依原典</span>
+    </div>
+
+    <p class="slip-advice">${escapeHtml(t.headline)}。${escapeHtml(t.masterTip)}</p>
+
+    <div class="signal-tags">
+      ${sigs.map((s) => `<span class="sig-tag">${escapeHtml(s)}</span>`).join("")}
     </div>
 
     <div class="do-dont-grid">
       <div class="do-box">
-        <h4>✓ 今日宜（顺势而为）</h4>
-        <div class="pill-list">
-          ${t.dos.map((d) => `<span class="pill-item">${escapeHtml(d)}</span>`).join("")}
-        </div>
+        <h4>宜</h4>
+        <p class="yiji-line">${escapeHtml(t.dos.join(" · "))}</p>
       </div>
       <div class="dont-box">
-        <h4>✕ 今日忌（知机趋避）</h4>
-        <div class="pill-list">
-          ${t.donts.map((d) => `<span class="pill-item">${escapeHtml(d)}</span>`).join("")}
-        </div>
+        <h4>忌</h4>
+        <p class="yiji-line">${escapeHtml(t.donts.join(" · "))}</p>
       </div>
     </div>
   `;
 
+  // Right Column: Authentic 4x4 Ziwei / Bazi Natal Board
+  const natalPane = document.getElementById("natalBoardPane");
+  if (natalPane) {
+    natalPane.innerHTML = renderNatalSquareBoardHtml(r, true);
+  }
+
   // Weekly 7-Day Rhythm
-  document.getElementById("weeklyAvgBadge")!.textContent = `7日均分 ${r.weekly.averageScore} 分`;
+  document.getElementById("weeklyAvgBadge")!.textContent = `7日均分 ${r.weekly.averageScore}`;
   document.getElementById("weeklySummaryText")!.textContent = r.weekly.summary;
 
   const rbGrid = document.getElementById("redBlackGrid")!;
   rbGrid.innerHTML = `
     <div class="rb-card red">
-      <h4>🌟 红榜高光日（宜谈判 · 签约 · 关键推进）</h4>
+      <h4>红榜高光日 · 宜谈判签约与关键推进</h4>
       ${r.weekly.bestDays
         .map(
           (b) =>
@@ -673,7 +816,7 @@ function renderFortuneView(r: FullReadingResult) {
         .join("")}
     </div>
     <div class="rb-card black">
-      <h4>🛡️ 低调避坑日（宜复盘 · 核对 · 慢做决定）</h4>
+      <h4>低调避坑日 · 宜复盘核对与慢做决定</h4>
       ${
         r.weekly.cautionDays.length > 0
           ? r.weekly.cautionDays
@@ -695,24 +838,24 @@ function renderWeeklyBars(r: FullReadingResult) {
   const barsEl = document.getElementById("weeklyBars")!;
   barsEl.innerHTML = r.weekly.days
     .map((d, idx) => {
-      const pct = Math.max(20, Math.min(100, d.score));
+      const pct = Math.max(18, Math.min(100, d.score));
       const shortMd = d.dateYmd.slice(5);
       const isAct = idx === state.selectedDayIndex;
       return `
-        <button type="button" class="day-bar-btn ${isAct ? "active" : ""}" data-day-idx="${idx}">
-          <span class="day-wk">${idx === 0 ? "今日" : escapeHtml(d.weekday)}</span>
-          <span class="day-dt">${escapeHtml(shortMd)}</span>
-          <div class="bar-track">
-            <div class="bar-fill" style="height:${pct}%;background:${getLevelColor(d.level)}"></div>
+        <button type="button" class="ruler-row-btn ${isAct ? "active" : ""}" data-day-idx="${idx}">
+          <span class="ruler-wk">${idx === 0 ? "今日" : escapeHtml(d.weekday)}</span>
+          <span class="ruler-dt">${escapeHtml(shortMd)}</span>
+          <span class="ruler-gz">${escapeHtml(d.dayGanZhi)}</span>
+          <div class="ruler-track">
+            <div class="ruler-fill" style="width:${pct}%"></div>
           </div>
-          <strong style="font-size:12.5px;color:${getLevelColor(d.level)}">${d.score}</strong>
-          <span class="day-gz">${escapeHtml(d.dayGanZhi)}</span>
+          <span class="ruler-score" style="color:${isAct ? "var(--accent)" : getLevelColor(d.level)}">${d.score}</span>
         </button>
       `;
     })
     .join("");
 
-  barsEl.querySelectorAll<HTMLButtonElement>(".day-bar-btn").forEach((btn) => {
+  barsEl.querySelectorAll<HTMLButtonElement>(".ruler-row-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.selectedDayIndex = Number(btn.dataset.dayIdx) || 0;
       renderWeeklyBars(r);
@@ -766,18 +909,22 @@ function renderTopicsView(r: FullReadingResult) {
     <div class="topic-badges">
       <span class="level-badge ${badgeCls}">倾向判断：${escapeHtml(item.verdictBadge)}</span>
       <span class="consensus-tag">${escapeHtml(item.consensusTag)}</span>
+      <span class="source-pill source-algo">规则引擎推演 · 未调用大模型</span>
     </div>
     <p class="topic-conclusion">${escapeHtml(item.conclusion)}</p>
 
-    <div class="topic-sub">命理多维拆解</div>
+    <div class="topic-sub">命理多维拆解 <span class="source-pill source-classic">底层干支 · 依原典</span></div>
     <ul class="bullet-list">
       ${item.keyPoints.map((kp) => `<li>${escapeHtml(kp)}</li>`).join("")}
     </ul>
 
-    <div class="topic-sub">可执行行动处方</div>
+    <div class="topic-sub">可执行行动建议 <span class="source-pill source-modern">现代场景转译</span></div>
     <ol class="action-list">
       ${item.actionAdvice.map((ad) => `<li>${escapeHtml(ad)}</li>`).join("")}
     </ol>
+    <div class="source-footnote">
+      说明：以上内容由确定性排盘规则即时合成（不调用大模型）。其中干支、神煞、紫微十二宫与《穷通宝鉴》调候忠实对应典籍；强弱百分比与现代行业建议属辅助参考。如需结合具体事件深聊，请使用下方「私人问事深析」。
+    </div>
   `;
 }
 
@@ -792,25 +939,33 @@ function renderProfileView(r: FullReadingResult) {
       <p class="muted" style="margin:0">${escapeHtml(r.persona.currentCycleSummary)}</p>
     </div>
 
-    <h4 style="margin:0 0 10px">性格与格局三维核验</h4>
+    <div class="tiaohou-callout">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+        <span class="source-pill source-classic">《穷通宝鉴》原典调候直引</span>
+        <strong style="font-family:var(--font);font-size:12.5px;font-weight:500">${escapeHtml(r.bazi.dayMaster)}${escapeHtml(r.bazi.dayElement)}生于${escapeHtml(r.bazi.monthBranch)}月调候法</strong>
+      </div>
+      <div>${escapeHtml(fg.tiaohouText)}</div>
+    </div>
+
+    <h4 style="margin:0 0 10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:500">性格与格局三维核验 <span class="source-pill source-modern">现代语言转译</span></h4>
     <div class="traits-grid">
       ${r.persona.verifyTraits
         .map((tr) => `<div class="trait-item">${escapeHtml(tr)}</div>`)
         .join("")}
     </div>
 
-    <h4 style="margin:0 0 10px">专属喜用五行增运指南（喜用：${escapeHtml(fg.elements.join("、"))}）</h4>
+    <h4 style="margin:0 0 10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:500">扶抑喜用五行与生活参考（喜用：${escapeHtml(fg.elements.join("、"))}） <span class="source-pill source-algo">扶抑启发式</span> <span class="source-pill source-modern">现代行业参考</span></h4>
     <div class="guide-grid">
       <div class="guide-cell">
-        <h4>适配行业与赛道</h4>
+        <h4>现代行业参考</h4>
         <p>${escapeHtml(fg.industries.join("、"))}</p>
       </div>
       <div class="guide-cell">
-        <h4>有利发展方位</h4>
+        <h4>五行传统方位</h4>
         <p>${escapeHtml(fg.directions.join("；"))}</p>
       </div>
       <div class="guide-cell">
-        <h4>日常养运心法</h4>
+        <h4>日常调理参考</h4>
         <p>${escapeHtml(fg.dailyTips)}</p>
       </div>
     </div>
@@ -826,7 +981,17 @@ function renderProfileView(r: FullReadingResult) {
     { label: "时柱", p: bz.pillars.time },
   ];
 
+  const metaLegendHtml = `
+    <div class="source-legend-box">
+      <div><span class="source-pill source-classic">标准历法与典籍原规</span><div class="muted" style="margin-top:4px">${escapeHtml(r.sourceMeta.chartEngine)}</div></div>
+      <div><span class="source-pill source-classic">经典原典直引</span><div class="muted" style="margin-top:4px">${escapeHtml(r.sourceMeta.classicalDirect)}</div></div>
+      <div><span class="source-pill source-algo">启发式量化推演</span><div class="muted" style="margin-top:4px">${escapeHtml(r.sourceMeta.heuristicScoring)}</div></div>
+      <div><span class="source-pill source-modern">现代场景参考文案</span><div class="muted" style="margin-top:4px">${escapeHtml(r.sourceMeta.modernCopy)}</div></div>
+    </div>
+  `;
+
   const baziHtml = `
+    ${metaLegendHtml}
     <div class="tiny muted" style="margin-bottom:10px">
       真太阳时校准：${escapeHtml(r.calibration.trueSolarYmdHm)}（${escapeHtml(r.calibration.city)}，经度 ${r.calibration.longitude}°E${r.calibration.dstDeducted ? "，已扣除历史夏令时 60 分钟" : ""}，总修正 ${r.calibration.offsetMinutes >= 0 ? "+" : ""}${r.calibration.offsetMinutes} 分钟）
     </div>
@@ -871,30 +1036,8 @@ function renderProfileView(r: FullReadingResult) {
     const boardLabel =
       zw.boardType === "di" ? "地盘" : zw.boardType === "ren" ? "人盘" : "天盘";
     ziweiHtml = `
-      <h4 style="margin:0 0 8px">二、王亭之中州派紫微斗数十二宫（${escapeHtml(zw.wuXingJuName)} · ${boardLabel} · 生年四化：${escapeHtml(zw.yearSihua.lu)}禄/${escapeHtml(zw.yearSihua.quan)}权/${escapeHtml(zw.yearSihua.ke)}科/${escapeHtml(zw.yearSihua.ji)}忌）</h4>
-      <div class="ziwei-grid">
-        ${zw.palaces
-          .map((pal) => {
-            const eff = pal.majorStars.length > 0 ? pal.majorStars : pal.borrowedMajorStars;
-            const starLine = eff
-              .map(
-                (s) =>
-                  `<strong>${escapeHtml(s.name)}</strong><span class="muted">(${escapeHtml(s.brightness)}${s.sihua ? "·" + escapeHtml(s.sihua) : ""})</span>`
-              )
-              .join(" ");
-            return `
-              <div class="zw-cell ${pal.palaceName === "命宫" ? "is-ming" : ""}">
-                <div class="zw-cell-head">
-                  <span>${escapeHtml(pal.palaceName)}${pal.isBodyPalace ? "·身" : ""}</span>
-                  <span class="muted">${escapeHtml(pal.stem + pal.branch)} (${pal.daXianRange[0]}-${pal.daXianRange[1]})</span>
-                </div>
-                <div>${starLine || "空宫"}${pal.majorStars.length === 0 && eff.length ? ' <span class="tiny muted">[借]</span>' : ""}</div>
-                <div class="tiny muted">${escapeHtml([...pal.auxStars, ...pal.shaStars].join(" "))}</div>
-              </div>
-            `;
-          })
-          .join("")}
-      </div>
+      <h4 style="margin:0 0 12px">二、王亭之中州派紫微斗数十二宫（${escapeHtml(zw.wuXingJuName)} · ${boardLabel} · 生年四化：${escapeHtml(zw.yearSihua.lu)}禄/${escapeHtml(zw.yearSihua.quan)}权/${escapeHtml(zw.yearSihua.ke)}科/${escapeHtml(zw.yearSihua.ji)}忌）</h4>
+      <div style="margin-bottom:18px">${renderNatalSquareBoardHtml(r, false)}</div>
     `;
   }
 
@@ -1192,9 +1335,16 @@ function bindEvents() {
   });
 
   // Form school choice
+  const schoolLabels: Record<SchoolMode, string> = {
+    combined: "双轨合参（推荐）",
+    bazi: "纯子平八字",
+    ziwei: "纯中州派紫微斗数",
+  };
   document.querySelectorAll<HTMLButtonElement>("#formSchoolGroup .school-choice").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.formSchool = btn.dataset.school as SchoolMode;
+      const labelEl = document.getElementById("selectedSchoolLabel");
+      if (labelEl) labelEl.textContent = schoolLabels[state.formSchool];
       document
         .querySelectorAll("#formSchoolGroup .school-choice")
         .forEach((b) => b.classList.toggle("active", b === btn));
@@ -1418,8 +1568,16 @@ async function boot() {
     } catch {
       state.inMcpHost = false;
     }
-  } else if (window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
-    document.documentElement.setAttribute("data-theme", "dark");
+  } else {
+    // Default to Contemporary Oriental Almanac (Xuan Paper) light theme
+    document.documentElement.setAttribute("data-theme", "light");
+  }
+
+  const almanacEl = document.getElementById("liveAlmanacText");
+  if (almanacEl) {
+    const now = new Date();
+    const ymd = `${now.getFullYear()}.${String(now.getMonth() + 1).padStart(2, "0")}.${String(now.getDate()).padStart(2, "0")}`;
+    almanacEl.textContent = `${ymd} · 真太阳时校盘`;
   }
 
   const meta = await apiFetchMeta();

@@ -66,7 +66,7 @@ export const CITIES: CityInfo[] = [
 const STEMS = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"] as const;
 const BRANCHES = ["子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"] as const;
 
-const STEM_ELEMENT: Record<string, string> = {
+export const STEM_ELEMENT: Record<string, string> = {
   甲: "木", 乙: "木", 丙: "火", 丁: "火", 戊: "土",
   己: "土", 庚: "金", 辛: "金", 壬: "水", 癸: "水",
 };
@@ -74,7 +74,7 @@ const STEM_YANG: Record<string, boolean> = {
   甲: true, 乙: false, 丙: true, 丁: false, 戊: true,
   己: false, 庚: true, 辛: false, 壬: true, 癸: false,
 };
-const BRANCH_ELEMENT: Record<string, string> = {
+export const BRANCH_ELEMENT: Record<string, string> = {
   子: "水", 丑: "土", 寅: "木", 卯: "木", 辰: "土", 巳: "火",
   午: "火", 未: "土", 申: "金", 酉: "金", 戌: "土", 亥: "水",
 };
@@ -194,20 +194,20 @@ export const ZHONGZHOU_SIHUA: Record<string, { lu: string; quan: string; ke: str
 };
 
 const STAR_BRIGHTNESS: Record<string, Record<string, string>> = {
-  紫微: { 丑: "庙", 午: "庙", 未: "庙", 寅: "旺", 申: "旺", 巳: "旺", 亥: "旺", 子: "平", 卯: "平", 酉: "平", 辰: "闲", 戌: "闲" },
+  紫微: { 丑: "庙", 午: "庙", 未: "庙", 寅: "旺", 申: "旺", 巳: "旺", 亥: "旺", 子: "平", 卯: "平", 酉: "平", 辰: "不喜", 戌: "不喜" },
   天机: { 子: "庙", 午: "庙", 辰: "旺", 戌: "旺", 卯: "旺", 酉: "旺", 寅: "平", 申: "平", 巳: "平", 亥: "平", 丑: "陷", 未: "陷" },
   太阳: { 卯: "庙", 午: "庙", 寅: "旺", 辰: "旺", 巳: "旺", 未: "平", 申: "平", 酉: "闲", 戌: "陷", 亥: "陷", 子: "陷", 丑: "陷" },
   武曲: { 辰: "庙", 戌: "庙", 丑: "庙", 未: "庙", 子: "旺", 午: "旺", 寅: "闲", 申: "平", 巳: "平", 亥: "平", 酉: "平", 卯: "陷" },
   天同: { 卯: "庙", 巳: "庙", 亥: "庙", 子: "旺", 申: "旺", 寅: "闲", 辰: "平", 戌: "平", 酉: "平", 丑: "陷", 午: "陷", 未: "陷" },
   廉贞: { 寅: "庙", 未: "庙", 申: "庙", 子: "平", 午: "平", 丑: "利", 卯: "闲", 辰: "利", 酉: "平", 戌: "利", 巳: "陷", 亥: "陷" },
   天府: { 子: "庙", 丑: "庙", 寅: "庙", 辰: "庙", 未: "庙", 戌: "庙", 午: "旺", 申: "得", 巳: "得", 亥: "得", 卯: "平", 酉: "陷" },
-  太阴: { 亥: "庙", 子: "庙", 丑: "庙", 酉: "旺", 戌: "旺", 申: "平", 未: "闲", 辰: "闲", 寅: "闲", 卯: "陷", 巳: "陷", 午: "陷" },
+  太阴: { 亥: "庙", 子: "庙", 丑: "庙", 酉: "旺", 戌: "旺", 申: "平", 未: "闲", 辰: "陷", 寅: "闲", 卯: "陷", 巳: "陷", 午: "陷" },
   贪狼: { 辰: "庙", 戌: "庙", 丑: "庙", 未: "庙", 子: "旺", 午: "旺", 寅: "平", 申: "平", 卯: "利", 酉: "利", 巳: "陷", 亥: "陷" },
   巨门: { 寅: "庙", 卯: "庙", 申: "庙", 酉: "庙", 子: "旺", 午: "旺", 亥: "旺", 巳: "平", 丑: "闲", 未: "闲", 辰: "陷", 戌: "陷" },
   天相: { 子: "庙", 丑: "庙", 寅: "庙", 午: "旺", 申: "庙", 辰: "得", 戌: "得", 巳: "平", 亥: "平", 未: "闲", 卯: "陷", 酉: "陷" },
-  天梁: { 子: "庙", 午: "庙", 寅: "庙", 卯: "庙", 辰: "旺", 戌: "旺", 丑: "旺", 未: "旺", 申: "陷", 巳: "陷", 酉: "陷", 亥: "陷" },
+  天梁: { 子: "庙", 午: "庙", 寅: "庙", 卯: "庙", 辰: "旺", 戌: "旺", 丑: "旺", 未: "旺", 申: "闲", 巳: "陷", 酉: "陷", 亥: "陷" },
   七杀: { 丑: "庙", 寅: "庙", 申: "庙", 戌: "庙", 子: "旺", 午: "旺", 巳: "平", 亥: "平", 辰: "平", 未: "庙", 卯: "陷", 酉: "陷" },
-  破军: { 子: "庙", 午: "庙", 未: "庙", 丑: "旺", 辰: "旺", 戌: "旺", 巳: "闲", 亥: "平", 卯: "陷", 寅: "陷", 申: "陷", 酉: "陷" },
+  破军: { 子: "庙", 午: "庙", 未: "庙", 丑: "旺", 辰: "旺", 戌: "旺", 巳: "闲", 亥: "平", 卯: "闲", 寅: "陷", 申: "陷", 酉: "陷" },
 };
 
 export interface ZiweiPalace {
@@ -217,7 +217,10 @@ export interface ZiweiPalace {
   palaceName: string;
   isBodyPalace: boolean;
   majorStars: { name: string; brightness: string; sihua?: string }[];
-  borrowedMajorStars: { name: string; brightness: string; sihua?: string }[]; // 借星安宫
+  borrowedMajorStars: { name: string; brightness: string; sihua?: string }[]; // 借星安宫（含正曜）
+  borrowedAuxStars: string[]; // 中州秘法一：借星安宫须全借对宫辅佐曜
+  borrowedShaStars: string[]; // 中州秘法一：借星安宫须全借对宫煞曜
+  borrowedMinorStars: string[]; // 中州秘法一：借星安宫须全借对宫杂曜
   auxStars: string[];
   shaStars: string[];
   minorStars: string[];
@@ -294,18 +297,18 @@ function getPalaceStems(yearStem: string): string[] {
   return res;
 }
 
-// WuXingJu from Ming Palace GanZhi NaYin
+// WuXingJu from Ming Palace GanZhi NaYin (严格核对王亭之《中州派讲义》L183-L196 六十甲子纳音诀)
 function getWuXingJu(stem: string, branch: string): { name: string; num: number } {
   const sIdx = Math.floor(STEMS.indexOf(stem as typeof STEMS[number]) / 2); // 0..4
   const bPair = Math.floor(BRANCHES.indexOf(branch as typeof BRANCHES[number]) / 2); // 0..5
-  // NaYin table by (stemPair 0..4, branchPair 0..5):
-  // 甲乙: 金(子丑) 火(寅卯) 木(辰巳) 金(午未) 火(申酉) 木(戌亥)
-  // 丙丁: 水(子丑) 火(寅卯) 土(辰巳) 水(午未) 火(申酉) 土(戌亥)
-  // 戊己: 火(子丑) 土(寅卯) 木(辰巳) 火(午未) 土(申酉) 木(戌亥)
-  // 庚辛: 土(子丑) 木(寅卯) 金(辰巳) 土(午未) 木(申酉) 金(戌亥)
-  // 壬癸: 木(子丑) 金(寅卯) 水(辰巳) 木(午未) 金(申酉) 水(戌亥)
+  // 纳音口诀（子丑 / 寅卯 / 辰巳 / 午未 / 申酉 / 戌亥）：
+  // 甲乙锦江灯: 金(子丑) 水(寅卯) 火(辰巳) 金(午未) 水(申酉) 火(戌亥)
+  // 丙丁没谷田: 水(子丑) 火(寅卯) 土(辰巳) 水(午未) 火(申酉) 土(戌亥)
+  // 戊己营堤柳: 火(子丑) 土(寅卯) 木(辰巳) 火(午未) 土(申酉) 木(戌亥)
+  // 庚辛挂杖钱: 土(子丑) 木(寅卯) 金(辰巳) 土(午未) 木(申酉) 金(戌亥)
+  // 壬癸林钟满: 木(子丑) 金(寅卯) 水(辰巳) 木(午未) 金(申酉) 水(戌亥)
   const table: string[][] = [
-    ["金", "火", "木", "金", "火", "木"],
+    ["金", "水", "火", "金", "水", "火"],
     ["水", "火", "土", "水", "火", "土"],
     ["火", "土", "木", "火", "土", "木"],
     ["土", "木", "金", "土", "木", "金"],
@@ -493,13 +496,39 @@ export function buildFullCharts(input: BirthInput, targetDate = new Date()) {
   const selfSupport = elementScores[dayElement] + elementScores[motherElement] * 0.85;
   const strengthScore = Math.min(98, Math.max(5, Math.round((selfSupport / totalScore) * 100)));
 
+  // 依《三命通会》《四言独步》核验真从格严格门槛：日主须失令无本气强根、且天干不见印比扶身
+  const otherStems = [
+    pillars.year.gan,
+    pillars.month.gan,
+    ...(pillars.time ? [pillars.time.gan] : []),
+  ];
+  const hasHelpStem = otherStems.some(
+    (s) => STEM_ELEMENT[s] === dayElement || STEM_ELEMENT[s] === motherElement
+  );
+  const allBranchesForRoot = [
+    pillars.year.zhi,
+    pillars.month.zhi,
+    pillars.day.zhi,
+    ...(pillars.time ? [pillars.time.zhi] : []),
+  ];
+  const hasStrongRoot = allBranchesForRoot.some(
+    (z) => BRANCH_ELEMENT[z] === dayElement || BRANCH_ELEMENT[z] === motherElement
+  );
+
   let strengthLevel: BaziChart["strengthLevel"] = "中和偏强";
-  if (strengthScore >= 78) strengthLevel = "专旺/从强倾向";
-  else if (strengthScore >= 56) strengthLevel = "身强";
-  else if (strengthScore >= 48) strengthLevel = "中和偏强";
-  else if (strengthScore >= 40) strengthLevel = "中和偏弱";
-  else if (strengthScore >= 20) strengthLevel = "身弱";
-  else strengthLevel = "从弱倾向";
+  if (strengthScore >= 78 && !otherStems.some((s) => STEM_ELEMENT[s] === Object.keys(CONTROL).find((k) => CONTROL[k] === dayElement))) {
+    strengthLevel = "专旺/从强倾向";
+  } else if (strengthScore >= 56) {
+    strengthLevel = "身强";
+  } else if (strengthScore >= 48) {
+    strengthLevel = "中和偏强";
+  } else if (strengthScore >= 40) {
+    strengthLevel = "中和偏弱";
+  } else if (strengthScore < 20 && !hasHelpStem && !hasStrongRoot) {
+    strengthLevel = "从弱倾向";
+  } else {
+    strengthLevel = "身弱";
+  }
 
   const childElement = PRODUCE[dayElement];
   const wealthElement = CONTROL[dayElement];
@@ -543,16 +572,34 @@ export function buildFullCharts(input: BirthInput, targetDate = new Date()) {
     patternName = `杂气${patternGod}格`;
   }
 
-  // Shensha detection (per Sanming Tonghui Vol. 3)
+  // Shensha detection (严格对照《图解三命通会》卷二/三/六原法：三合类神煞须以年支查月日时、以日支查年月时，避免自支误判)
   const allBranches = [
     pillars.year.zhi,
     pillars.month.zhi,
     pillars.day.zhi,
     ...(pillars.time ? [pillars.time.zhi] : []),
   ];
+  const otherFromYear = [
+    pillars.month.zhi,
+    pillars.day.zhi,
+    ...(pillars.time ? [pillars.time.zhi] : []),
+  ];
+  const otherFromDay = [
+    pillars.year.zhi,
+    pillars.month.zhi,
+    ...(pillars.time ? [pillars.time.zhi] : []),
+  ];
+
   const shensha: string[] = [];
-  const [kuiIdx, yueIdx] = getKuiYueIndices(dayMaster);
-  if (allBranches.includes(BRANCHES[kuiIdx]) || allBranches.includes(BRANCHES[yueIdx])) {
+  // 天乙贵人：以日干、年干查四柱地支（《三命通会》卷三古法：甲戊庚牛羊）
+  const [dayKui, dayYue] = getKuiYueIndices(dayMaster);
+  const [yrKui, yrYue] = getKuiYueIndices(pillars.year.gan);
+  if (
+    allBranches.includes(BRANCHES[dayKui]) ||
+    allBranches.includes(BRANCHES[dayYue]) ||
+    otherFromYear.includes(BRANCHES[yrKui]) ||
+    otherFromYear.includes(BRANCHES[yrYue])
+  ) {
     shensha.push("天乙贵人");
   }
   const luBranch = BRANCHES[getLuCunIndex(dayMaster)];
@@ -561,16 +608,24 @@ export function buildFullCharts(input: BirthInput, targetDate = new Date()) {
     const yangRen = BRANCHES[mod12(getLuCunIndex(dayMaster) + 1)];
     if (allBranches.includes(yangRen)) shensha.push("羊刃");
   }
-  const yiMa = BRANCHES[getTianMaIndex(BRANCHES.indexOf(pillars.day.zhi as typeof BRANCHES[number]))];
-  if (allBranches.includes(yiMa)) shensha.push("驿马");
 
+  const yrBrIdx = BRANCHES.indexOf(pillars.year.zhi as typeof BRANCHES[number]);
   const dayBrIdx = BRANCHES.indexOf(pillars.day.zhi as typeof BRANCHES[number]);
+  const checkTriadShensha = (lookupMap: Record<number, string>, name: string) => {
+    const targetFromYear = lookupMap[yrBrIdx % 4];
+    const targetFromDay = lookupMap[dayBrIdx % 4];
+    if (otherFromYear.includes(targetFromYear) || otherFromDay.includes(targetFromDay)) {
+      shensha.push(name);
+    }
+  };
+  const yiMaMap: Record<number, string> = { 0: "寅", 2: "申", 1: "亥", 3: "巳" };
   const taoHuaMap: Record<number, string> = { 0: "酉", 2: "卯", 1: "午", 3: "子" };
   const huaGaiMap: Record<number, string> = { 0: "辰", 2: "戌", 1: "丑", 3: "未" };
   const jiangXingMap: Record<number, string> = { 0: "子", 2: "午", 1: "酉", 3: "卯" };
-  if (allBranches.includes(taoHuaMap[dayBrIdx % 4])) shensha.push("咸池桃花");
-  if (allBranches.includes(huaGaiMap[dayBrIdx % 4])) shensha.push("华盖");
-  if (allBranches.includes(jiangXingMap[dayBrIdx % 4])) shensha.push("将星");
+  checkTriadShensha(yiMaMap, "驿马");
+  checkTriadShensha(taoHuaMap, "咸池桃花");
+  checkTriadShensha(huaGaiMap, "华盖");
+  checkTriadShensha(jiangXingMap, "将星");
   if (["壬辰", "庚戌", "庚辰", "戊戌"].includes(dGZ)) shensha.push("魁罡");
   if (["丁酉", "丁亥", "癸卯", "癸巳"].includes(dGZ)) shensha.push("日贵");
   if (["甲辰", "乙巳", "丙申", "丁亥", "戊戌", "己丑", "庚辰", "辛巳", "壬申", "癸亥"].includes(dGZ)) {
@@ -759,34 +814,41 @@ export function buildFullCharts(input: BirthInput, targetDate = new Date()) {
       const startAge = wuXingJu.num + stepFromMing * 10;
 
       const rawMajors = majorMap[i] ?? [];
-      const oppMajors = majorMap[mod12(i + 6)] ?? [];
-      const formatMajor = (s: string) => ({
+      const oppIdx = mod12(i + 6);
+      const oppMajors = majorMap[oppIdx] ?? [];
+      const formatMajor = (s: string, palBranch = br) => ({
         name: s,
-        brightness: STAR_BRIGHTNESS[s]?.[br] ?? "平",
+        brightness: STAR_BRIGHTNESS[s]?.[palBranch] ?? "平",
         sihua: getSihuaTag(s),
       });
 
-      const auxWithSihua = (auxMap[i] ?? []).map((s) => {
-        const tag = getSihuaTag(s);
-        return tag ? `${s}(${tag})` : s;
-      });
+      const formatAux = (idx: number) =>
+        (auxMap[idx] ?? []).map((s) => {
+          const tag = getSihuaTag(s);
+          return tag ? `${s}(${tag})` : s;
+        });
 
+      const isEmpty = rawMajors.length === 0;
       palaces.push({
         index: i,
         branch: br,
         stem: palaceStems[i],
         palaceName: PALACE_NAMES[nameIdx],
         isBodyPalace: i === shenIndex,
-        majorStars: rawMajors.map(formatMajor),
-        borrowedMajorStars: rawMajors.length === 0 ? oppMajors.map(formatMajor) : [],
-        auxStars: auxWithSihua,
+        majorStars: rawMajors.map((s) => formatMajor(s, br)),
+        // 王亭之中州派秘法一（借星安宫）：无正曜时须将对宫正曜及辅佐煞杂整组借入
+        borrowedMajorStars: isEmpty ? oppMajors.map((s) => formatMajor(s, BRANCHES[oppIdx])) : [],
+        borrowedAuxStars: isEmpty ? formatAux(oppIdx) : [],
+        borrowedShaStars: isEmpty ? [...(shaMap[oppIdx] ?? [])] : [],
+        borrowedMinorStars: isEmpty ? [...(minorMap[oppIdx] ?? [])] : [],
+        auxStars: formatAux(i),
         shaStars: shaMap[i] ?? [],
         minorStars: minorMap[i] ?? [],
         daXianRange: [startAge, startAge + 9],
       });
     }
 
-    // Detect classic Zhongzhou star system patterns on Ming SanFangSiZheng
+    // Detect classic Zhongzhou star system patterns on Ming SanFangSiZheng (含借星安宫关键二：三方空宫先借再会)
     const sanFangIndices = [mingIndex, mod12(mingIndex + 4), mod12(mingIndex - 4), mod12(mingIndex + 6)];
     const sanFangMajors = new Set<string>();
     const sanFangAll = new Set<string>();
@@ -798,22 +860,41 @@ export function buildFullCharts(input: BirthInput, targetDate = new Date()) {
         sanFangAll.add(m.name);
         if (m.sihua) sanFangAll.add(m.sihua);
       });
-      p.auxStars.forEach((a) => sanFangAll.add(a.replace(/\(.*\)/, "")));
-      p.shaStars.forEach((s) => sanFangAll.add(s));
+      const effAux = p.majorStars.length > 0 ? p.auxStars : [...p.auxStars, ...p.borrowedAuxStars];
+      const effSha = p.majorStars.length > 0 ? p.shaStars : [...p.shaStars, ...p.borrowedShaStars];
+      effAux.forEach((a) => {
+        sanFangAll.add(a.replace(/\(.*\)/, ""));
+        if (a.includes("化禄")) sanFangAll.add("化禄");
+        if (a.includes("化权")) sanFangAll.add("化权");
+        if (a.includes("化科")) sanFangAll.add("化科");
+        if (a.includes("化忌")) sanFangAll.add("化忌");
+      });
+      effSha.forEach((s) => sanFangAll.add(s));
     }
 
     const patterns: string[] = [];
+    const mingP = palaces[mingIndex];
+    const mingEffMajors = new Set(
+      (mingP.majorStars.length > 0 ? mingP.majorStars : mingP.borrowedMajorStars).map((m) => m.name)
+    );
+    const mingEffSha = new Set(
+      mingP.majorStars.length > 0 ? mingP.shaStars : [...mingP.shaStars, ...mingP.borrowedShaStars]
+    );
+
     if (["七杀", "破军", "贪狼"].some((s) => sanFangMajors.has(s))) patterns.push("杀破狼开创动格");
     if (["天机", "太阴", "天同", "天梁"].filter((s) => sanFangMajors.has(s)).length >= 3) {
       patterns.push("机月同梁幕僚专业格");
     }
-    if (sanFangMajors.has("紫微") && sanFangMajors.has("天府")) patterns.push("紫府同参厚重格");
+    // 依王亭之讲义 L1066：府相为对星可成「府相朝垣」，紫府非对星仅同宫（寅申）始称「紫府同宫」
+    if (mingEffMajors.has("紫微") && mingEffMajors.has("天府")) patterns.push("紫府同宫守成格");
     if (sanFangMajors.has("天府") && sanFangMajors.has("天相")) patterns.push("府相朝垣稳健格");
-    if (sanFangMajors.has("太阳") && sanFangMajors.has("天梁") && sanFangAll.has("文昌") && sanFangAll.has("禄存")) {
+    if (sanFangMajors.has("太阳") && sanFangMajors.has("天梁") && sanFangAll.has("文昌") && (sanFangAll.has("禄存") || sanFangAll.has("化禄"))) {
       patterns.push("阳梁昌禄科名格");
     }
-    if ((sanFangMajors.has("贪狼") && sanFangAll.has("火星")) || (sanFangMajors.has("贪狼") && sanFangAll.has("铃星"))) {
-      patterns.push("火贪/铃贪突发横发格");
+    // 依王亭之讲义 L1092：火贪/铃贪须不见擎羊、陀罗方合格，同度为上格
+    const hasYangTuo = sanFangAll.has("擎羊") || sanFangAll.has("陀罗");
+    if (!hasYangTuo && mingEffMajors.has("贪狼") && (mingEffSha.has("火星") || mingEffSha.has("铃星"))) {
+      patterns.push("火贪/铃贪同度突破格");
     }
     if (sanFangAll.has("化禄") && sanFangAll.has("化权") && sanFangAll.has("化科")) {
       patterns.push("三奇嘉会（禄权科会）");
@@ -845,11 +926,11 @@ export function buildFullCharts(input: BirthInput, targetDate = new Date()) {
 
 // ---- Calculate Daily Transit (for Today & 7-Day Weekly Navigation) ----
 const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
-const SIX_CLASH: Record<string, string> = {
+export const SIX_CLASH: Record<string, string> = {
   子: "午", 午: "子", 丑: "未", 未: "丑", 寅: "申", 申: "寅",
   卯: "酉", 酉: "卯", 辰: "戌", 戌: "辰", 巳: "亥", 亥: "巳",
 };
-const SIX_HARMONY: Record<string, string> = {
+export const SIX_HARMONY: Record<string, string> = {
   子: "丑", 丑: "子", 寅: "亥", 亥: "寅", 卯: "戌", 戌: "卯",
   辰: "酉", 酉: "辰", 巳: "申", 申: "巳", 午: "未", 未: "午",
 };
@@ -949,7 +1030,8 @@ export function computeDailyTransit(
       const p = ziwei.palaces[idx];
       const ms = p.majorStars.length > 0 ? p.majorStars : p.borrowedMajorStars;
       ms.forEach((s) => sfStarSet.add(s.name));
-      p.auxStars.forEach((a) => sfStarSet.add(a.replace(/\(.*\)/, "")));
+      const effAux = p.majorStars.length > 0 ? p.auxStars : [...p.auxStars, ...p.borrowedAuxStars];
+      effAux.forEach((a) => sfStarSet.add(a.replace(/\(.*\)/, "")));
     }
 
     const signals: string[] = [];

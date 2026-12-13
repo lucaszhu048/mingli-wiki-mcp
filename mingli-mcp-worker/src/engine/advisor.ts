@@ -6,6 +6,11 @@ import {
   type DailyTransit,
   type SchoolMode,
   type TimeCalibration,
+  STEM_ELEMENT,
+  BRANCH_ELEMENT,
+  SIX_CLASH,
+  SIX_HARMONY,
+  ZHONGZHOU_SIHUA,
   buildFullCharts,
   computeDailyTransit,
   getTenGod,
@@ -36,18 +41,25 @@ export interface FullReadingResult {
   calibration: TimeCalibration;
   bazi: BaziChart;
   ziwei: ZiweiChart | null;
+  sourceMeta: {
+    chartEngine: string;
+    classicalDirect: string;
+    heuristicScoring: string;
+    modernCopy: string;
+  };
   persona: {
     archetype: string;
     verifyTraits: string[];
     favorableGuide: {
       elements: string[];
+      tiaohouText: string;
       industries: string[];
       directions: string[];
       dailyTips: string;
     };
     currentCycleSummary: string;
   };
-  today: DailyTransit & { masterTip: string };
+  today: DailyTransit & { masterTip: string; consensusTag: string };
   weekly: {
     averageScore: number;
     summary: string;
@@ -207,17 +219,126 @@ function getZiweiPalaceByName(ziwei: ZiweiChart, name: string) {
   return ziwei.palaces.find((p) => p.palaceName === name)!;
 }
 
-function describePalacePlain(ziwei: ZiweiChart, name: string): { starsLabel: string; hasLu: boolean; hasJi: boolean; hasSha: boolean } {
+type SignalPolarity = "positive" | "neutral" | "cautious";
+
+function describePalacePlain(
+  ziwei: ZiweiChart,
+  name: string
+): {
+  starsLabel: string;
+  starNames: string[];
+  hasLu: boolean;
+  hasJi: boolean;
+  hasSha: boolean;
+  hasGuke: boolean;
+  polarity: SignalPolarity;
+} {
   const p = getZiweiPalaceByName(ziwei, name);
-  const eff = p.majorStars.length > 0 ? p.majorStars : p.borrowedMajorStars;
+  const isEmpty = p.majorStars.length === 0;
+  const eff = isEmpty ? p.borrowedMajorStars : p.majorStars;
+  const effAux = isEmpty ? [...p.auxStars, ...p.borrowedAuxStars] : p.auxStars;
+  const effSha = isEmpty ? [...p.shaStars, ...p.borrowedShaStars] : p.shaStars;
+
   const label =
     eff.map((s) => `${s.name}${s.sihua ? "(" + s.sihua + ")" : ""}`).join("、") +
-    (p.majorStars.length === 0 ? "（借对宫）" : "");
-  const hasLu = eff.some((s) => s.sihua === "化禄" || s.sihua === "化权" || s.sihua === "化科") || p.auxStars.includes("禄存");
-  const hasJi = eff.some((s) => s.sihua === "化忌") || p.auxStars.some((a) => a.includes("化忌"));
-  const hasSha = p.shaStars.length >= 2;
-  return { starsLabel: label || "清简宫垣", hasLu, hasJi, hasSha };
+    (isEmpty ? "（借对宫星系）" : "");
+  const starNames = eff.map((s) => s.name);
+  const hasLu =
+    eff.some((s) => s.sihua === "化禄" || s.sihua === "化权" || s.sihua === "化科") ||
+    effAux.some((a) => a.startsWith("禄存") || a.includes("化禄") || a.includes("化科"));
+  const hasJi =
+    eff.some((s) => s.sihua === "化忌") || effAux.some((a) => a.includes("化忌"));
+  const hasSha = effSha.length >= 2;
+  // 依王亭之《中州派讲义》L1030/L1120/L1139/L1150：武曲、七杀、破军、天梁带孤克/变动之性
+  const hasGuke = starNames.some((n) => ["武曲", "七杀", "破军", "天梁"].includes(n));
+
+  let polarity: SignalPolarity = "neutral";
+  if (hasLu && !hasJi && !hasSha) polarity = "positive";
+  else if (hasJi || hasSha) polarity = "cautious";
+
+  return { starsLabel: label || "清简宫垣", starNames, hasLu, hasJi, hasSha, hasGuke, polarity };
 }
+
+function buildConsensusTag(
+  school: SchoolMode,
+  ziwei: ZiweiChart | null,
+  baziPol: SignalPolarity,
+  ziweiPol: SignalPolarity | null
+): string {
+  if (school === "ziwei") return "中州派紫微斗数推演";
+  if (school === "bazi" || !ziwei || !ziweiPol) return "子平八字推演";
+  if (baziPol === "positive" && ziweiPol === "positive") {
+    return "双轨高置信共振（八字与紫微同向看佳）";
+  }
+  if (baziPol === "cautious" && ziweiPol === "cautious") {
+    return "双轨共振警示（八字与紫微均提示审慎）";
+  }
+  if (
+    (baziPol === "positive" && ziweiPol === "cautious") ||
+    (baziPol === "cautious" && ziweiPol === "positive")
+  ) {
+    return baziPol === "positive"
+      ? "双轨视角分野（八字大势得助 × 紫微宫位提示细节磨合）"
+      : "双轨视角分野（八字大势偏紧 × 紫微宫位自有吉星化解）";
+  }
+  return "八字 × 中州紫微双轨互参（整体平稳）";
+}
+
+const YEAR_TENGOD_THEME: Record<
+  string,
+  { theme: string; goodNote: string; cautionNote: string }
+> = {
+  正官: {
+    theme: "秩序立名、职级晋升与契约规范",
+    goodNote: "利于争取正式名分、考评晋升或建立权威口碑",
+    cautionNote: "规则约束与KPI压力较重，忌踩红线或与上级硬碰",
+  },
+  七煞: {
+    theme: "高压破局、开疆拓土与格局重塑",
+    goodNote: "适合借硬仗建立不可替代的实战话语权",
+    cautionNote: "外部变动与竞争烈度陡增，谨防透支精力或冲动决裂",
+  },
+  正印: {
+    theme: "贵人护持、沉淀进修与资质背书",
+    goodNote: "适合深造取证、寻求长辈/大平台托底与复盘蓄势",
+    cautionNote: "警惕舒适区惯性与思虑偏多，避免光想不做错失窗口",
+  },
+  偏印: {
+    theme: "深度钻研、冷门破壁与心智转向",
+    goodNote: "极利打磨独特专业壁垒、技术攻关或跨界灵感冒出",
+    cautionNote: "防精神内耗、多疑反复，重大合作须白纸黑字核实",
+  },
+  正财: {
+    theme: "务实变现、资产沉淀与主业收成",
+    goodNote: "踏实经营主业与稳健现金流最易见真金白银",
+    cautionNote: "防因求财过度消耗元气（财多身弱之象），量力而行",
+  },
+  偏财: {
+    theme: "跨界商机、人脉拓展与弹性收益",
+    goodNote: "副业分成、合作拓客或外部资源联动机会明显增多",
+    cautionNote: "财来财去波动大，切忌高杠杆投机与盲目听信风口",
+  },
+  食神: {
+    theme: "口碑输出、才华变现与身心舒展",
+    goodNote: "利内容创作、产品研发、技术交付与长期复利积累",
+    cautionNote: "防步调过于松弛错失紧要节点，保持适度执行节奏",
+  },
+  伤官: {
+    theme: "破旧立新、锋芒外显与赛道切换",
+    goodNote: "极利创新突破、公开表达或打破沉闷瓶颈",
+    cautionNote: "警惕言辞锋利招致口舌是非（伤官见官之防），换岗须先落袋",
+  },
+  比肩: {
+    theme: "自我定力、同辈协作与独立扛事",
+    goodNote: "得同辈助力或自立门户推进积压目标，气场增强",
+    cautionNote: "同业竞争加剧、易遇资源分流，合伙须先明权责账目",
+  },
+  劫财: {
+    theme: "人脉破圈、竞合博弈与大额周转",
+    goodNote: "适合借势组队、广结人缘扩大业务盘面",
+    cautionNote: "最防人情借贷、合伙分财与冲动大额开销，现金流要设红线",
+  },
+};
 
 export function buildCompleteReading(
   input: BirthInput,
@@ -276,17 +397,39 @@ export function buildCompleteReading(
     archetype = `${sp.title} × ${eff.map((s) => s.name).join("")}格`;
   }
 
+  // 真实评估当前十年大运干支五行与原局喜忌、合冲关系（修复原失效逻辑）
   const curDy = bazi.currentDaYun;
-  const dyFav = curDy
-    ? bazi.favorableElements.some((el) => curDy.ganZhi.includes(el) || true)
-    : true;
-  const currentCycleSummary = curDy
-    ? `当前正行【${curDy.ganZhi}】十年大运（${curDy.startYear}–${curDy.endYear}年，${curDy.startAge}–${curDy.endAge}岁）` +
-      (ziwei
-        ? `，对应紫微大限切换期，核心课题在于顺应喜用五行（${bazi.favorableElements.slice(0, 2).join("、")}）聚焦深耕，忌盲目逆势扩张。`
-        : `，宜顺应喜用五行（${bazi.favorableElements.slice(0, 2).join("、")}）稳步积累。`)
-    : `早年根基蓄力阶段，宜厚植学识与专业技能。`;
-  void dyFav;
+  let currentCycleSummary = "早年根基蓄力阶段，宜厚植学识与专业技能。";
+  if (curDy && curDy.ganZhi.length === 2) {
+    const dyGan = curDy.ganZhi[0];
+    const dyZhi = curDy.ganZhi[1];
+    const dyGanEl = STEM_ELEMENT[dyGan];
+    const dyZhiEl = BRANCH_ELEMENT[dyZhi];
+    const dyTenGod = getTenGod(bazi.dayMaster, dyGan);
+    const ganFav = bazi.favorableElements.includes(dyGanEl);
+    const zhiFav = bazi.favorableElements.includes(dyZhiEl);
+    const clashDay = SIX_CLASH[dyZhi] === bazi.pillars.day.zhi;
+    const clashMonth = SIX_CLASH[dyZhi] === bazi.pillars.month.zhi;
+
+    let dyTrend = "干支喜忌参半，属于结构调整与稳步蓄力期";
+    if (ganFav && zhiFav) {
+      dyTrend = `干支（${dyGanEl}${dyZhiEl}）双双契合扶抑喜用，属于顺风成势、适合放大核心成果的十年`;
+    } else if (zhiFav) {
+      dyTrend = `大运地支（${dyZhi}${dyZhiEl}）落入喜用根基，后劲扎实、越往后越见稳健回升`;
+    } else if (ganFav) {
+      dyTrend = `大运天干（${dyGan}${dyGanEl}·${dyTenGod}）外显机会较多，但地支根基承压，宜见好就收、重质不重量`;
+    } else {
+      dyTrend = `大运干支（${dyGanEl}${dyZhiEl}）偏离扶抑喜用，属于以守代攻、打磨内功与控风险的磨砺期`;
+    }
+    const clashNote =
+      clashDay || clashMonth
+        ? `；大运支【${dyZhi}】冲动命局${clashMonth ? "月令提纲" : ""}${clashMonth && clashDay ? "与" : ""}${clashDay ? "日支夫妻宫" : ""}，期间易有城市迁徙、赛道切换或重要人际格局重组`
+        : "";
+    currentCycleSummary = `当前正行【${curDy.ganZhi}】十年大运（${curDy.startYear}–${curDy.endYear}年，${curDy.startAge}–${curDy.endAge}岁，大运透${dyTenGod}）：${dyTrend}${clashNote}。`;
+  }
+
+  const tiaohouText =
+    WIKI_DATA.tiaohou[bazi.dayMaster]?.[bazi.monthBranch] ?? "依四季寒暖燥湿中和取用";
 
   // Today & 7-Day Weekly Transits
   const days: DailyTransit[] = [];
@@ -303,9 +446,24 @@ export function buildCompleteReading(
   }
 
   const todayBase = days[0];
+  const todayBaziPol: SignalPolarity =
+    todayBase.baziIsFavorable && !todayBase.baziInteractions.some((x) => x.includes("冲"))
+      ? "positive"
+      : todayBase.baziInteractions.some((x) => x.includes("冲"))
+      ? "cautious"
+      : "neutral";
+  const todayZwPol: SignalPolarity | null = todayBase.ziweiFlow
+    ? todayBase.ziweiFlow.activatedSignals.some((s) => s.includes("化忌") || s.includes("擎羊"))
+      ? "cautious"
+      : todayBase.ziweiFlow.activatedSignals.some((s) => s.includes("化禄") || s.includes("化科") || s.includes("禄存"))
+      ? "positive"
+      : "neutral"
+    : null;
+  const todayConsensus = buildConsensusTag(effectiveSchool, ziwei, todayBaziPol, todayZwPol);
+
   const masterTip =
     effectiveSchool === "combined" && todayBase.ziweiFlow
-      ? `今日八字逢【${todayBase.baziTenGod}】（${todayBase.baziIsFavorable ? "得喜用气机助益" : "需防耗泄过急"}），紫微流日行至本命【${todayBase.ziweiFlow.liuRiOriginalPalace}宫】${todayBase.ziweiFlow.activatedSignals[0] ? "，" + todayBase.ziweiFlow.activatedSignals[0] : ""}。核心心法：${todayBase.headline}。`
+      ? `今日八字逢【${todayBase.baziTenGod}】（${todayBase.baziIsFavorable ? "得扶抑喜用助益" : "偏考验定力"}），紫微流日行至本命【${todayBase.ziweiFlow.liuRiOriginalPalace}宫】${todayBase.ziweiFlow.activatedSignals[0] ? "，" + todayBase.ziweiFlow.activatedSignals[0] : ""}。核心心法：${todayBase.headline}。`
       : `今日流日【${todayBase.dayGanZhi}】引动你的【${todayBase.baziTenGod}】星，${todayBase.baziIsFavorable ? "五行气机与你相契，适合主动推进重点事项" : "气机偏重考验定力，凡事留三分余地更稳妥"}。`;
 
   const sortedByScore = [...days].sort((a, b) => b.score - a.score);
@@ -329,55 +487,156 @@ export function buildCompleteReading(
   const avgScore = Math.round(days.reduce((acc, x) => acc + x.score, 0) / days.length);
   const weeklySummary =
     avgScore >= 72
-      ? `未来 7 天整体气机上扬（均分 ${avgScore}），重点把核心谈判、签约或推进放在【${bestDays.map((b) => b.weekday).join("、")}】，乘势拿结果。`
-      : `未来 7 天属于稳扎稳打的调理周（均分 ${avgScore}），重要推进优先选【${bestDays[0].weekday}】，其余时间重在核对细节、蓄力避险。`;
+      ? `未来 7 天整体气机上扬（启发式均分 ${avgScore}），重点把核心谈判、签约或推进放在【${bestDays.map((b) => b.weekday).join("、")}】，乘势拿结果。`
+      : `未来 7 天属于稳扎稳打的调理周（启发式均分 ${avgScore}），重要推进优先选【${bestDays[0].weekday}】，其余时间重在核对细节、蓄力避险。`;
 
-  // 5 Core Topic Structured Answers (Works IMMEDIATELY with zero API Key!)
-  const consensusLabel =
-    effectiveSchool === "combined" && ziwei
-      ? "八字 × 中州紫微双轨合参"
-      : effectiveSchool === "ziwei"
-      ? "中州派紫微斗数推演"
-      : "子平八字四大经典推演";
-
+  // 5 Core Topic Structured Answers (Genuine Dual-Track Cross-Check + Dynamic Verdicts!)
   const shiyeZw = ziwei && effectiveSchool !== "bazi" ? describePalacePlain(ziwei, "事业") : null;
   const caiboZw = ziwei && effectiveSchool !== "bazi" ? describePalacePlain(ziwei, "财帛") : null;
   const fuqiZw = ziwei && effectiveSchool !== "bazi" ? describePalacePlain(ziwei, "夫妻") : null;
+
+  // --- Topic 1: Dynamic Annual Fortune (流年) ---
+  const yearGan = todayBase.yearGanZhi[0];
+  const yearZhi = todayBase.yearGanZhi[1];
+  const yearTenGod = getTenGod(bazi.dayMaster, yearGan);
+  const yearTheme = YEAR_TENGOD_THEME[yearTenGod] ?? YEAR_TENGOD_THEME["比肩"];
+  const yearGanFav = bazi.favorableElements.includes(STEM_ELEMENT[yearGan]);
+  const yearZhiFav = bazi.favorableElements.includes(BRANCH_ELEMENT[yearZhi]);
+  const yearClashDay = SIX_CLASH[yearZhi] === bazi.pillars.day.zhi;
+  const yearClashMonth = SIX_CLASH[yearZhi] === bazi.pillars.month.zhi;
+  const yearHarmonyDay = SIX_HARMONY[yearZhi] === bazi.pillars.day.zhi;
+
+  const yearBaziPol: SignalPolarity =
+    (yearGanFav || yearZhiFav) && !yearClashDay && !yearClashMonth
+      ? "positive"
+      : yearClashDay || yearClashMonth || (!yearGanFav && !yearZhiFav)
+      ? "cautious"
+      : "neutral";
+
+  let yearZwPol: SignalPolarity | null = null;
+  let yearZwDetail = "";
+  if (ziwei && effectiveSchool !== "bazi") {
+    const lnPal = ziwei.palaces.find((p) => p.branch === yearZhi) ?? ziwei.palaces[ziwei.mingIndex];
+    const lnEff = lnPal.majorStars.length > 0 ? lnPal.majorStars : lnPal.borrowedMajorStars;
+    const lnStarsStr =
+      lnEff.map((s) => `${s.name}(${s.brightness})`).join("、") +
+      (lnPal.majorStars.length === 0 ? "（借对宫）" : "");
+    const lnSihua = ZHONGZHOU_SIHUA[yearGan];
+    const lnStarNames = lnEff.map((s) => s.name);
+    const hitLu = lnStarNames.includes(lnSihua.lu) || lnStarNames.includes(lnSihua.ke);
+    const hitJi = lnStarNames.includes(lnSihua.ji);
+    yearZwPol = hitJi ? "cautious" : hitLu ? "positive" : "neutral";
+    yearZwDetail = `流年太岁入【${yearZhi}宫】（原局${lnPal.palaceName}，坐${lnStarsStr || "空宫"}），本年中州流年四化为「${lnSihua.lu}化禄、${lnSihua.quan}化权、${lnSihua.ke}化科、${lnSihua.ji}化忌」${hitJi ? "——流年化忌直接落入太岁宫，今年务必控制情绪执念与高风险冒进" : hitLu ? "——流年吉化拱照太岁宫，关键领域易有明朗推进" : "——星气平稳，重在顺势经营与避开化忌所在宫位领域的折腾"}。`;
+  }
+
+  const yearVerdict: TopicReading["verdictBadge"] =
+    yearBaziPol === "positive" && yearZwPol !== "cautious"
+      ? "积极进取"
+      : yearBaziPol === "cautious" && yearZwPol === "cautious"
+      ? "谨慎蓄力"
+      : yearBaziPol === "cautious" || yearZwPol === "cautious"
+      ? "谨慎蓄力"
+      : "稳中求进";
+
+  const yearClashDesc =
+    yearClashDay || yearClashMonth
+      ? `流年地支【${yearZhi}】冲动命局${yearClashMonth ? "月令事业宫" : ""}${yearClashMonth && yearClashDay ? "及" : ""}${yearClashDay ? "日支夫妻宫" : ""}，属于动中求变之年`
+      : yearHarmonyDay
+      ? `流年地支【${yearZhi}】与日支【${bazi.pillars.day.zhi}】六合有情，人际与外部合作助力增强`
+      : `流年地支【${yearZhi}】未冲克命局核心宫位，节奏相对可控`;
+
+  // --- Topic 2: Career ---
+  const careerBaziPol: SignalPolarity = bazi.strengthScore >= 48 ? "positive" : "neutral";
+  const careerVerdict: TopicReading["verdictBadge"] =
+    careerBaziPol === "positive" && shiyeZw?.polarity === "positive"
+      ? "积极进取"
+      : shiyeZw?.polarity === "cautious"
+      ? "谨慎蓄力"
+      : careerBaziPol === "positive" || shiyeZw?.hasLu
+      ? "稳中求进"
+      : "稳中求进";
+
+  // --- Topic 3: Wealth ---
+  const wealthBaziPol: SignalPolarity =
+    bazi.strengthScore >= 48 && (bazi.patternName.includes("财") || bazi.patternName.includes("食") || bazi.patternName.includes("伤"))
+      ? "positive"
+      : bazi.strengthScore < 38
+      ? "cautious"
+      : "neutral";
+  const wealthVerdict: TopicReading["verdictBadge"] =
+    wealthBaziPol === "positive" && caiboZw?.polarity !== "cautious"
+      ? "积极进取"
+      : caiboZw?.polarity === "cautious" || wealthBaziPol === "cautious"
+      ? "谨慎蓄力"
+      : caiboZw?.hasLu
+      ? "积极进取"
+      : "稳中求进";
+
+  // --- Topic 4: Love (Dynamic Verdict & Dual-Track Cross-Check!) ---
+  const dayBranchEl = BRANCH_ELEMENT[bazi.pillars.day.zhi];
+  const spousePalFav = bazi.favorableElements.includes(dayBranchEl);
+  const hasTaohua = bazi.shensha.includes("咸池桃花");
+  const loveBaziPol: SignalPolarity =
+    spousePalFav && !yearClashDay
+      ? "positive"
+      : yearClashDay || (!spousePalFav && bazi.shensha.includes("羊刃"))
+      ? "cautious"
+      : "neutral";
+  const loveZwPol: SignalPolarity | null = fuqiZw
+    ? fuqiZw.hasJi || fuqiZw.hasSha
+      ? "cautious"
+      : fuqiZw.hasLu && !fuqiZw.hasGuke
+      ? "positive"
+      : fuqiZw.hasGuke
+      ? "cautious"
+      : "neutral"
+    : null;
+  const loveVerdict: TopicReading["verdictBadge"] =
+    loveBaziPol === "positive" && loveZwPol !== "cautious"
+      ? "积极进取"
+      : loveBaziPol === "cautious" || loveZwPol === "cautious"
+      ? "谨慎蓄力"
+      : "稳中求进";
+
+  const loveConclusion =
+    loveVerdict === "积极进取"
+      ? `日支夫妻宫【${bazi.pillars.day.zhi}】落入扶抑喜用${fuqiZw ? `，且紫微夫妻宫坐【${fuqiZw.starsLabel}】少煞忌冲破` : ""}，感情底盘顺遂，适合主动推进关系或扩大优质社交圈。`
+      : loveVerdict === "谨慎蓄力"
+      ? `命盘情感轴线带有磨合信号（${yearClashDay ? `今年流年${yearZhi}冲动日支夫妻宫` : `夫妻宫${spousePalFav ? "虽有根基" : "五行偏重考验沟通"}`}${fuqiZw && (fuqiZw.hasJi || fuqiZw.hasSha || fuqiZw.hasGuke) ? `，紫微夫妻宫见【${fuqiZw.starsLabel}】带孤克或化忌/煞气` : ""}），中州派建议以“晚定、慢热、留足个人空间”化解摩擦，切忌情绪化下决定。`
+      : `你在感情中看重真实的精神契合与稳定安全感（日柱【${bazi.pillars.day.gan}${bazi.pillars.day.zhi}】），感情格局以稳健长情为主，重在日久见人心而非一时冲动。`;
 
   const topics: FullReadingResult["topics"] = {
     year: {
       topic: "year",
       topicLabel: `本年（${todayBase.yearGanZhi}年）流年大势与避坑`,
-      verdictBadge: todayBase.baziIsFavorable || avgScore >= 70 ? "稳中求进" : "谨慎蓄力",
-      consensusTag: consensusLabel,
-      conclusion: `今年流年干支【${todayBase.yearGanZhi}】引动你的【${getTenGod(bazi.dayMaster, todayBase.yearGanZhi[0])}】主题，整体处于“借专业立身、去虚务实”的关键年份。`,
+      verdictBadge: yearVerdict,
+      consensusTag: buildConsensusTag(effectiveSchool, ziwei, yearBaziPol, yearZwPol),
+      conclusion: `今年流年【${todayBase.yearGanZhi}】引动你的【${yearTenGod}】主题（核心关键词：${yearTheme.theme}）。${yearBaziPol === "positive" ? yearTheme.goodNote : yearTheme.cautionNote}；${yearClashDesc}。`,
       keyPoints: [
-        `八字视角：流年天干透【${getTenGod(bazi.dayMaster, todayBase.yearGanZhi[0])}】，结合你原局【${bazi.patternName}·${bazi.strengthLevel}】，今年最利围绕喜用五行（${fav1}、${fav2}）聚焦主航道，忌多头分散。`,
-        ...(ziwei && effectiveSchool !== "bazi"
-          ? [`紫微视角：流年太岁入【${todayBase.ziweiFlow?.liuNianBranch ?? ""}宫】，配合原局${ziwei.patterns[0] ?? "命福轴线"}，外部机会与内部心智升级同步发生，凡事“先定边界再发力”。`]
-          : []),
-        `调候提醒：《穷通宝鉴》指出你生于${bazi.monthBranch}月，${WIKI_DATA.tiaohou[bazi.dayMaster]?.[bazi.monthBranch] ?? "重在寒暖中和"}。`,
+        `八字流年视角：流年天干【${yearGan}(${STEM_ELEMENT[yearGan]})】透${yearTenGod}，地支【${yearZhi}(${BRANCH_ELEMENT[yearZhi]})】，${yearGanFav && yearZhiFav ? "干支皆合扶抑喜用" : yearGanFav || yearZhiFav ? "干支喜忌参半" : "干支偏离扶抑喜用"}；${yearClashDesc}。`,
+        ...(yearZwDetail ? [`紫微流年视角：${yearZwDetail}`] : []),
+        `《穷通宝鉴》原典调候提醒（${bazi.dayMaster}日主生于${bazi.monthBranch}月）：${tiaohouText}。`,
       ],
       actionAdvice: [
-        `资源倾斜：把 80% 精力投向与【${g1.industries.slice(0, 3).join("、")}】属性契合的业务或技能上。`,
-        `风险防线：遇到突发诱惑或高压摩擦时，先避开冲动拍板，善用贵人（长辈/专业顾问）做二次校验。`,
-        `身心蓄能：${g1.tip}`,
+        `年度主线：围绕【${yearTheme.theme}】设定 1–2 个可量化目标，把核心精力聚焦在【${fav1}、${fav2}】相关赛道。`,
+        `风险防线：${yearTheme.cautionNote}；遇到重大变动优先做二次校验。`,
+        `调候养运：${g1.tip}`,
       ],
       evidences,
     },
     career: {
       topic: "career",
       topicLabel: "事业跳槽、创业与赛道定位",
-      verdictBadge: shiyeZw?.hasLu || bazi.strengthScore >= 48 ? "积极进取" : "稳中求进",
-      consensusTag: consensusLabel,
+      verdictBadge: careerVerdict,
+      consensusTag: buildConsensusTag(effectiveSchool, ziwei, careerBaziPol, shiyeZw?.polarity ?? null),
       conclusion:
         bazi.strengthScore >= 52
-          ? `你具备独立扛事与开拓潜质（${bazi.strengthLevel}），适合有明确结果导向和自主空间的岗位或轻资产专业创业，但变动前务必先拿稳下家筹码。`
+          ? `你具备独立扛事与开拓潜质（${bazi.strengthLevel}·${bazi.patternName}），适合有明确结果导向和自主空间的岗位或轻资产专业创业，但变动前务必先拿稳下家筹码。`
           : `你的命盘优势在于“借平台之势放大专业价值”（${bazi.strengthLevel}·${bazi.patternName}），现阶段依托成熟平台、核心团队或强合伙人深耕，远比单打独斗重资产创业更稳更赚。`,
       keyPoints: [
-        `赛道适配：喜用五行为【${fav1}、${fav2}】，最契合 ${[...g1.industries.slice(0, 2), ...g2.industries.slice(0, 2)].join("、")} 等领域。`,
+        `八字格局与赛道：月令【${bazi.patternName}】，扶抑参考喜用为【${fav1}、${fav2}】，现代行业参考可侧重 ${[...g1.industries.slice(0, 2), ...g2.industries.slice(0, 2)].join("、")} 等领域。`,
         ...(shiyeZw
-          ? [`紫微官禄宫：事业宫坐【${shiyeZw.starsLabel}】，${shiyeZw.hasJi ? "工作中易遇流程反复或高难度擦屁股任务，恰恰是建立不可替代专业壁垒的契机" : "具备清晰的职业进阶势能，重在把个人口碑沉淀为长期复利"}。`]
+          ? [`紫微事业宫（含借星安宫）：坐【${shiyeZw.starsLabel}】，${shiyeZw.hasJi || shiyeZw.hasSha ? "工作中易遇流程反复或高难度攻坚任务，适合借专业壁垒立身而非盲目跳槽" : shiyeZw.hasLu ? "三方吉化有力，具备清晰的职业进阶与口碑变现势能" : "星气稳健，重在深耕本业积累复利"}。`]
           : []),
       ],
       actionAdvice: [
@@ -390,8 +649,8 @@ export function buildCompleteReading(
     wealth: {
       topic: "wealth",
       topicLabel: "财运搞钱模式与破财防线",
-      verdictBadge: caiboZw?.hasLu ? "积极进取" : "稳中求进",
-      consensusTag: consensusLabel,
+      verdictBadge: wealthVerdict,
+      consensusTag: buildConsensusTag(effectiveSchool, ziwei, wealthBaziPol, caiboZw?.polarity ?? null),
       conclusion:
         bazi.patternName.includes("偏财") || bazi.patternName.includes("伤官") || (ziwei?.patterns.some((p) => p.includes("贪") || p.includes("禄马")) ?? false)
           ? `你的财源带有明显的“以智生财 / 跨界弹性回报”特征，正业之外易凭专业溢价、项目分成或人脉资源获利，但赚到后须立刻转化为稳健资产锁住。`
@@ -399,7 +658,7 @@ export function buildCompleteReading(
       keyPoints: [
         `八字财星诊断：日主【${bazi.dayMaster}${bazi.dayElement}】配【${bazi.patternName}】，${bazi.strengthScore >= 48 ? "身强足以任财，只要赛道选对、行运逢财食即可放手变现" : "最忌“财多身弱”贪多嚼不烂，提升自身核心议价权比盲目追风口更赚钱"}。`,
         ...(caiboZw
-          ? [`紫微财帛宫：财帛宫坐【${caiboZw.starsLabel}】，${caiboZw.hasJi || caiboZw.hasSha ? "现金流进出波动较大，切记“见好就收、专款储蓄”" : "求财路径清晰，重在发挥主星专长变现"}。`]
+          ? [`紫微财帛宫（含借星安宫）：坐【${caiboZw.starsLabel}】，${caiboZw.hasJi || caiboZw.hasSha ? "现金流进出波动较大，切记“见好就收、专款储蓄”" : caiboZw.hasLu ? "财星得吉化助益，求财路径清晰" : "以稳健规划、守成积聚为佳"}。`]
           : []),
       ],
       actionAdvice: [
@@ -412,13 +671,13 @@ export function buildCompleteReading(
     love: {
       topic: "love",
       topicLabel: "感情正缘特征与相处之道",
-      verdictBadge: "稳中求进",
-      consensusTag: consensusLabel,
-      conclusion: `你在感情中看重真实的精神契合与稳定安全感（日坐【${bazi.pillars.day.gan}${bazi.pillars.day.zhi}】），最适合“各自独立优秀、又能温和托底”的成熟伴侣关系。`,
+      verdictBadge: loveVerdict,
+      consensusTag: buildConsensusTag(effectiveSchool, ziwei, loveBaziPol, loveZwPol),
+      conclusion: loveConclusion,
       keyPoints: [
-        `夫妻宫底色：八字日支【${bazi.pillars.day.zhi}】藏干（${bazi.pillars.day.hidden.join("、")}），${bazi.shensha.includes("咸池桃花") ? "自带不俗异性缘与个人魅力，需在热闹桃花中甄别真正三观一致的正缘" : "感情态度偏重长情与实质行动，不喜虚浮套路"}。`,
+        `八字夫妻宫：日支【${bazi.pillars.day.zhi}(${dayBranchEl})】藏干（${bazi.pillars.day.hidden.join("、")}），${spousePalFav ? "夫妻宫五行契合扶抑喜用，伴侣多能提供实质情绪或现实托底" : "夫妻宫五行偏重磨合，需在相处中学会换位与松弛"}；${hasTaohua ? "命带咸池桃花，异性缘佳但须甄别三观一致的正缘" : "感情态度重长情与实质行动"}。`,
         ...(fuqiZw
-          ? [`紫微夫妻宫：夫妻宫坐【${fuqiZw.starsLabel}】，${fuqiZw.hasJi || fuqiZw.hasSha ? "中州派提示宜晚婚或保持适度独立空间（聚少离多/共同专注事业反能化解摩擦）" : "伴侣多具专业能力与责任感，彼此尊重边界则琴瑟和鸣"}。`]
+          ? [`紫微夫妻宫（含借星安宫）：坐【${fuqiZw.starsLabel}】，${fuqiZw.hasJi || fuqiZw.hasSha ? "见化忌或双煞冲扰，中州派主张晚婚或各自专注事业、留足独立空间以化解正面摩擦" : fuqiZw.hasGuke ? "见武曲/七杀/破军/天梁类刚毅或孤克之星，伴侣多有主见魄力，相处宜刚柔相济、互敬边界" : "星气平和有情，彼此尊重边界则琴瑟和鸣"}。`]
           : []),
       ],
       actionAdvice: [
@@ -432,15 +691,20 @@ export function buildCompleteReading(
       topic: "timing",
       topicLabel: "近期 7 日关键事项择日指南",
       verdictBadge: "择吉而动",
-      consensusTag: consensusLabel,
-      conclusion: `综合未来 7 天八字流日喜忌与紫微流日飞星，最佳推进窗口锁定在【${bestDays.map((d) => `${d.dateYmd}(${d.weekday})`).join("、")}】。`,
+      consensusTag:
+        effectiveSchool === "combined" && ziwei
+          ? "八字流日 × 紫微流日飞星合算"
+          : effectiveSchool === "ziwei"
+          ? "中州派紫微流日飞星推演"
+          : "子平八字流日干支推演",
+      conclusion: `综合未来 7 天八字流日干支喜忌与紫微流日飞星，相对顺畅的推进窗口在【${bestDays.map((d) => `${d.dateYmd}(${d.weekday})`).join("、")}】。`,
       keyPoints: [
-        `首选发力日：${bestDays[0].dateYmd}（${bestDays[0].weekday}，综合能量 ${bestDays[0].score} 分）—— ${bestDays[0].reason}。`,
+        `首选发力日：${bestDays[0].dateYmd}（${bestDays[0].weekday}，启发式能量 ${bestDays[0].score} 分）—— ${bestDays[0].reason}。`,
         ...(bestDays[1]
-          ? [`次选推进日：${bestDays[1].dateYmd}（${bestDays[1].weekday}，综合能量 ${bestDays[1].score} 分）—— ${bestDays[1].reason}。`]
+          ? [`次选推进日：${bestDays[1].dateYmd}（${bestDays[1].weekday}，启发式能量 ${bestDays[1].score} 分）—— ${bestDays[1].reason}。`]
           : []),
         ...(cautionDays[0]
-          ? [`重点避坑日：${cautionDays[0].dateYmd}（${cautionDays[0].weekday}，能量 ${cautionDays[0].score} 分）—— ${cautionDays[0].reason}。`]
+          ? [`重点避坑日：${cautionDays[0].dateYmd}（${cautionDays[0].weekday}，启发式能量 ${cautionDays[0].score} 分）—— ${cautionDays[0].reason}。`]
           : []),
       ],
       actionAdvice: [
@@ -458,18 +722,25 @@ export function buildCompleteReading(
     calibration,
     bazi,
     ziwei: effectiveSchool === "bazi" ? null : ziwei,
+    sourceMeta: {
+      chartEngine: "标准历法与典籍原规（lunar-typescript +《三命通会》神煞 + 王亭之中州派安星/四化/借星/斗君）",
+      classicalDirect: "经典原典直引（《穷通宝鉴》120组调候、《滴天髓》十干原诀、《三命通会》格局、《中州派讲义》）",
+      heuristicScoring: "启发式量化模型（身强弱百分比、每日 38–95 能量分与 7 日红黑榜排序为现代辅助量化，非古籍固有分值）",
+      modernCopy: "现代场景参考文案（行业建议、日常宜忌与行动处方系基于五行/十神象义转译的现代决策参考）",
+    },
     persona: {
       archetype,
       verifyTraits,
       favorableGuide: {
         elements: bazi.favorableElements,
+        tiaohouText,
         industries: [...g1.industries.slice(0, 3), ...g2.industries.slice(0, 2)],
         directions: [g1.direction, g2.direction],
         dailyTips: g1.tip,
       },
       currentCycleSummary,
     },
-    today: { ...todayBase, masterTip },
+    today: { ...todayBase, masterTip, consensusTag: todayConsensus },
     weekly: {
       averageScore: avgScore,
       summary: weeklySummary,
