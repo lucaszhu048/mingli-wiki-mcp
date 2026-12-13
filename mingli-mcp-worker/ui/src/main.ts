@@ -21,6 +21,16 @@ import type {
   LlmProvider,
 } from "../../src/engine/llm";
 import type { RetrievedWikiDoc } from "../../src/engine/wiki-navigator";
+import {
+  CITIES,
+  LOCATION_GROUPS,
+  POPULAR_CITY_NAMES,
+  findLocation,
+  formatCityDisplay,
+  formatLocationOffsetHint,
+  formatLongitudeLabel,
+  type CityInfo,
+} from "../../src/engine/locations";
 
 interface MetaPayload {
   version: string;
@@ -55,16 +65,6 @@ interface ChatItem {
 const STORAGE_PROFILE_KEY = "mingli_advisor_v2_profile";
 const STORAGE_LLM_KEY = "mingli_advisor_v2_llm";
 
-const FALLBACK_CITIES = [
-  "默认（北京时间 120°E）",
-  "北京", "上海", "广州", "深圳", "香港", "台北",
-  "杭州", "南京", "苏州", "成都", "重庆", "武汉",
-  "西安", "天津", "长沙", "郑州", "青岛", "济南",
-  "厦门", "福州", "合肥", "南昌", "沈阳", "大连",
-  "长春", "哈尔滨", "石家庄", "太原", "昆明", "贵阳",
-  "南宁", "海口", "兰州", "乌鲁木齐", "拉萨",
-];
-
 const SHICHEN_LABELS = [
   "早子时", "丑时", "丑时", "寅时", "寅时", "卯时",
   "卯时", "辰时", "辰时", "巳时", "巳时", "午时",
@@ -83,12 +83,15 @@ const state = {
   canMessage: false,
   canUpdateContext: false,
   hasServerInviteMode: false,
-  cities: FALLBACK_CITIES,
 
   // Form draft state
   formCalendar: "solar" as CalendarType,
   formGender: "male" as Gender,
   formSchool: "combined" as SchoolMode,
+  formCity: CITIES[0] as CityInfo,
+  formCustomGeo: false,
+  pickerActiveProvince: "直辖市" as string,
+  formInitialized: false,
 
   // Active reading state
   birth: null as BirthInput | null,
@@ -376,12 +379,252 @@ async function apiAskQuestion(
   };
 }
 
+// ---- Universal Modal / Bottom-Sheet City & Longitude Picker ----
+function getCustomGeoDisplayLabel(): string {
+  const nameVal = (document.getElementById("customCityNameInput") as HTMLInputElement | null)?.value.trim();
+  const rawLng = (document.getElementById("customLngInput") as HTMLInputElement | null)?.value.trim();
+  const lngNum = rawLng ? Number(rawLng) : NaN;
+  if (nameVal && Number.isFinite(lngNum) && lngNum >= -180 && lngNum <= 180) {
+    return `${nameVal}（${formatLongitudeLabel(lngNum)}）`;
+  }
+  if (Number.isFinite(lngNum) && lngNum >= -180 && lngNum <= 180) {
+    return `自定义（${formatLongitudeLabel(lngNum)}）`;
+  }
+  return nameVal || "自定义经度坐标";
+}
+
+function updateCustomGeoPreview() {
+  const previewEl = document.getElementById("customGeoPreviewHint");
+  if (!previewEl) return;
+  const rawLng = (document.getElementById("customLngInput") as HTMLInputElement | null)?.value.trim();
+  const lngVal = rawLng ? Number(rawLng) : NaN;
+  const tzVal = Number((document.getElementById("customTzSelect") as HTMLSelectElement | null)?.value ?? "8");
+  if (Number.isFinite(lngVal) && lngVal >= -180 && lngVal <= 180) {
+    previewEl.textContent = `实时校时预览：${formatLocationOffsetHint(lngVal, tzVal, tzVal === 8 ? "mainland" : "overseas")}`;
+  } else {
+    previewEl.textContent = "实时校时预览：请输入有效经度（-180° 至 180°，东经正 / 西经负）";
+  }
+}
+
+function updateCityCalibrationHint() {
+  const hintEl = document.getElementById("cityCalibrationHint");
+  const labelEl = document.getElementById("cityTriggerLabel");
+  const tagEl = document.getElementById("cityModalCurrentTag");
+
+  if (state.formCustomGeo) {
+    const display = getCustomGeoDisplayLabel();
+    if (labelEl) labelEl.textContent = display;
+    if (tagEl) tagEl.textContent = display;
+    if (hintEl) {
+      const rawLng = (document.getElementById("customLngInput") as HTMLInputElement | null)?.value.trim();
+      const lngVal = rawLng ? Number(rawLng) : NaN;
+      const tzVal = Number((document.getElementById("customTzSelect") as HTMLSelectElement | null)?.value ?? "8");
+      if (Number.isFinite(lngVal) && lngVal >= -180 && lngVal <= 180) {
+        hintEl.textContent = formatLocationOffsetHint(lngVal, tzVal, tzVal === 8 ? "mainland" : "overseas");
+      } else {
+        hintEl.textContent = "请点击填写有效经度（-180° 至 180°）";
+      }
+    }
+    updateCustomGeoPreview();
+    return;
+  }
+
+  const c = state.formCity;
+  const display = formatCityDisplay(c);
+  if (labelEl) labelEl.textContent = display;
+  if (tagEl) tagEl.textContent = c.name;
+  if (hintEl) {
+    hintEl.textContent = formatLocationOffsetHint(c.lng, c.tzOffset, c.region);
+  }
+  document.querySelectorAll<HTMLButtonElement>("#cityPopularBar .city-pop-chip").forEach((chip) => {
+    chip.classList.toggle("active", chip.dataset.city === c.name);
+  });
+}
+
+function switchCityModalPane(pane: "select" | "custom") {
+  const selectPane = document.getElementById("cityModalSelectPane");
+  const customPane = document.getElementById("cityModalCustomPane");
+  const toggleBtn = document.getElementById("toggleCustomGeoBtn");
+  const errEl = document.getElementById("customGeoError");
+  errEl?.classList.add("hidden");
+
+  if (pane === "custom") {
+    selectPane?.classList.add("hidden");
+    customPane?.classList.remove("hidden");
+    if (toggleBtn) toggleBtn.textContent = "返回城市列表";
+    updateCustomGeoPreview();
+  } else {
+    customPane?.classList.add("hidden");
+    selectPane?.classList.remove("hidden");
+    if (toggleBtn) toggleBtn.textContent = "找不到？手动填经度";
+  }
+}
+
+function setCustomGeoMode(enabled: boolean) {
+  state.formCustomGeo = enabled;
+  updateCityCalibrationHint();
+}
+
+function selectFormCity(city: CityInfo, closeAfter = true) {
+  state.formCity = city;
+  state.pickerActiveProvince = city.province;
+  state.formCustomGeo = false;
+  updateCityCalibrationHint();
+  if (closeAfter) closeCityPicker();
+}
+
+function renderCityBrowseView() {
+  const provListEl = document.getElementById("cityProvinceList");
+  const gridListEl = document.getElementById("cityGridList");
+  if (!provListEl || !gridListEl) return;
+
+  provListEl.innerHTML = LOCATION_GROUPS.map((g) => {
+    const active = g.province === state.pickerActiveProvince;
+    return `<button type="button" class="city-prov-btn ${active ? "active" : ""}" data-prov="${escapeHtml(g.province)}">
+      <span>${escapeHtml(g.province)}</span>
+      <span class="city-prov-count">${g.cities.length}</span>
+    </button>`;
+  }).join("");
+
+  const activeGroup =
+    LOCATION_GROUPS.find((g) => g.province === state.pickerActiveProvince) ?? LOCATION_GROUPS[1];
+  gridListEl.innerHTML = activeGroup.cities
+    .map((c) => {
+      const isCur = !state.formCustomGeo && state.formCity.name === c.name;
+      return `<button type="button" class="city-item-btn ${isCur ? "active" : ""}" data-city="${escapeHtml(c.name)}">
+        <span class="city-item-name">${escapeHtml(c.name)}</span>
+        <span class="city-item-lng">${formatLongitudeLabel(c.lng)}</span>
+      </button>`;
+    })
+    .join("");
+
+  provListEl.querySelectorAll<HTMLButtonElement>(".city-prov-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.pickerActiveProvince = btn.dataset.prov ?? "直辖市";
+      renderCityBrowseView();
+      gridListEl.scrollTop = 0;
+    });
+  });
+
+  gridListEl.querySelectorAll<HTMLButtonElement>(".city-item-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectFormCity(findLocation(btn.dataset.city), true);
+    });
+  });
+}
+
+function renderCitySearchResults(query: string) {
+  const browseEl = document.getElementById("cityBrowseView");
+  const searchEl = document.getElementById("citySearchView");
+  const clearBtn = document.getElementById("citySearchClearBtn");
+  if (!browseEl || !searchEl) return;
+
+  clearBtn?.classList.toggle("hidden", query.trim().length === 0);
+
+  const q = query.trim().toLowerCase().replace(/市$/, "");
+  if (!q) {
+    browseEl.classList.remove("hidden");
+    searchEl.classList.add("hidden");
+    renderCityBrowseView();
+    return;
+  }
+
+  browseEl.classList.add("hidden");
+  searchEl.classList.remove("hidden");
+
+  const hits = CITIES.filter(
+    (c) =>
+      c.name.toLowerCase().includes(q) ||
+      c.province.toLowerCase().includes(q) ||
+      formatCityDisplay(c).toLowerCase().includes(q)
+  ).slice(0, 40);
+
+  if (hits.length === 0) {
+    searchEl.innerHTML = `<div class="city-search-empty">
+      <div>未找到“${escapeHtml(query.trim())}”，可搜索所在<strong>地级市</strong>，或直接手动填写经度。</div>
+      <button type="button" class="btn-subtle btn-sm js-empty-to-custom">手动填写经度坐标</button>
+    </div>`;
+    searchEl.querySelector(".js-empty-to-custom")?.addEventListener("click", () => {
+      switchCityModalPane("custom");
+      (document.getElementById("customCityNameInput") as HTMLInputElement | null)?.focus();
+    });
+    return;
+  }
+
+  searchEl.innerHTML = hits
+    .map(
+      (c) => `<button type="button" class="city-search-row" data-city="${escapeHtml(c.name)}">
+        <span>${escapeHtml(formatCityDisplay(c))}</span>
+        <span class="city-item-lng">${escapeHtml(formatLocationOffsetHint(c.lng, c.tzOffset, c.region))}</span>
+      </button>`
+    )
+    .join("");
+
+  searchEl.querySelectorAll<HTMLButtonElement>(".city-search-row").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectFormCity(findLocation(btn.dataset.city), true);
+    });
+  });
+}
+
+function openCityPicker() {
+  const backdrop = document.getElementById("cityModalBackdrop");
+  const searchInput = document.getElementById("citySearchInput") as HTMLInputElement | null;
+  if (!backdrop) return;
+
+  if (searchInput) searchInput.value = "";
+  state.pickerActiveProvince = state.formCity.province || "直辖市";
+  renderCitySearchResults("");
+  switchCityModalPane(state.formCustomGeo ? "custom" : "select");
+  updateCityCalibrationHint();
+
+  backdrop.classList.add("is-open");
+  backdrop.setAttribute("aria-hidden", "false");
+  document.body.style.overflow = "hidden";
+
+  requestAnimationFrame(() => {
+    const activeProv = document.querySelector<HTMLElement>("#cityProvinceList .city-prov-btn.active");
+    activeProv?.scrollIntoView({ block: "nearest" });
+    // Auto-focus search on desktop only so mobile soft keyboard never blocks the city list
+    if (!state.formCustomGeo && window.innerWidth > 680) {
+      searchInput?.focus();
+    }
+  });
+}
+
+function closeCityPicker() {
+  const backdrop = document.getElementById("cityModalBackdrop");
+  if (!backdrop || !backdrop.classList.contains("is-open")) return;
+  backdrop.classList.remove("is-open");
+  backdrop.setAttribute("aria-hidden", "true");
+  const drawerOpen = document.getElementById("aiDrawerBackdrop")?.classList.contains("is-open");
+  if (!drawerOpen) {
+    document.body.style.overflow = "";
+  }
+}
+
+function initCityPicker() {
+  const popBar = document.getElementById("cityPopularBar");
+  if (popBar) {
+    popBar.innerHTML =
+      `<span class="city-popular-label">热门</span>` +
+      POPULAR_CITY_NAMES.map(
+        (name) => `<button type="button" class="city-pop-chip" data-city="${escapeHtml(name)}">${escapeHtml(name)}</button>`
+      ).join("");
+    popBar.querySelectorAll<HTMLButtonElement>(".city-pop-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        selectFormCity(findLocation(btn.dataset.city), true);
+      });
+    });
+  }
+
+  selectFormCity(state.formCity, false);
+  renderCityBrowseView();
+}
+
 // ---- Populate Form Selects ----
 function populateFormSelects() {
-  const citySel = document.getElementById("citySelect") as HTMLSelectElement;
-  citySel.innerHTML = state.cities
-    .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
-    .join("");
+  initCityPicker();
 
   const yearSel = document.getElementById("yearSelect") as HTMLSelectElement;
   const curY = new Date().getFullYear();
@@ -417,6 +660,7 @@ function populateFormSelects() {
     mins.push(`<option value="${m}" ${m === 30 ? "selected" : ""}>${pad} 分</option>`);
   }
   minSel.innerHTML = mins.join("");
+  state.formInitialized = true;
 }
 
 function updateDayOptions(preferredDay?: number) {
@@ -456,9 +700,17 @@ function syncFormFromBirth(birth: BirthInput, school: SchoolMode) {
     b.classList.toggle("active", b.dataset.gender === birth.gender);
   });
 
-  const citySel = document.getElementById("citySelect") as HTMLSelectElement;
-  if (birth.city && state.cities.includes(birth.city)) {
-    citySel.value = birth.city;
+  if (typeof birth.longitude === "number" && Number.isFinite(birth.longitude)) {
+    setCustomGeoMode(true);
+    const nameIn = document.getElementById("customCityNameInput") as HTMLInputElement | null;
+    const lngIn = document.getElementById("customLngInput") as HTMLInputElement | null;
+    const tzSel = document.getElementById("customTzSelect") as HTMLSelectElement | null;
+    if (nameIn) nameIn.value = birth.city ?? "";
+    if (lngIn) lngIn.value = String(birth.longitude);
+    if (tzSel && typeof birth.tzOffset === "number") tzSel.value = String(birth.tzOffset);
+    updateCityCalibrationHint();
+  } else {
+    selectFormCity(findLocation(birth.city), true);
   }
 
   (document.getElementById("yearSelect") as HTMLSelectElement).value = String(birth.year);
@@ -502,7 +754,22 @@ function readBirthFromForm(): { birth: BirthInput; school: SchoolMode } {
   const year = Number((document.getElementById("yearSelect") as HTMLSelectElement).value);
   const month = Number((document.getElementById("monthSelect") as HTMLSelectElement).value);
   const day = Number((document.getElementById("daySelect") as HTMLSelectElement).value);
-  const city = (document.getElementById("citySelect") as HTMLSelectElement).value;
+
+  let city = state.formCity.name;
+  let longitude: number | null = null;
+  let tzOffset: number | null = null;
+
+  if (state.formCustomGeo) {
+    const customName = (document.getElementById("customCityNameInput") as HTMLInputElement).value.trim();
+    const rawLng = Number((document.getElementById("customLngInput") as HTMLInputElement).value);
+    const rawTz = Number((document.getElementById("customTzSelect") as HTMLSelectElement).value);
+    if (Number.isFinite(rawLng) && rawLng >= -180 && rawLng <= 180) {
+      longitude = rawLng;
+      tzOffset = Number.isFinite(rawTz) ? rawTz : 8;
+      city = customName || `自定义(${formatLongitudeLabel(rawLng)})`;
+    }
+  }
+
   const isLeapMonth =
     state.formCalendar === "lunar" &&
     (document.getElementById("isLeapMonthCheck") as HTMLInputElement).checked;
@@ -526,6 +793,8 @@ function readBirthFromForm(): { birth: BirthInput; school: SchoolMode } {
       minute,
       gender: state.formGender,
       city,
+      longitude,
+      tzOffset,
       boardType: state.birth?.boardType ?? "tian",
     },
     school: state.formSchool,
@@ -1568,6 +1837,72 @@ function bindEvents() {
     });
   });
 
+  // Universal Modal / Bottom-Sheet City & Longitude Picker events
+  document.getElementById("cityTriggerBtn")?.addEventListener("click", () => {
+    openCityPicker();
+  });
+
+  document.getElementById("closeCityModalBtn")?.addEventListener("click", () => {
+    closeCityPicker();
+  });
+
+  document.getElementById("cityModalBackdrop")?.addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) closeCityPicker();
+  });
+
+  const cityInput = document.getElementById("citySearchInput") as HTMLInputElement | null;
+  cityInput?.addEventListener("input", () => {
+    renderCitySearchResults(cityInput.value);
+  });
+  cityInput?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      const firstRow = document.querySelector<HTMLButtonElement>("#citySearchView .city-search-row");
+      if (firstRow && !document.getElementById("citySearchView")?.classList.contains("hidden")) {
+        e.preventDefault();
+        firstRow.click();
+      }
+    }
+  });
+
+  document.getElementById("citySearchClearBtn")?.addEventListener("click", () => {
+    if (cityInput) {
+      cityInput.value = "";
+      renderCitySearchResults("");
+      cityInput.focus();
+    }
+  });
+
+  document.getElementById("toggleCustomGeoBtn")?.addEventListener("click", () => {
+    const isCustomVisible = !document.getElementById("cityModalCustomPane")?.classList.contains("hidden");
+    switchCityModalPane(isCustomVisible ? "select" : "custom");
+    if (!isCustomVisible && window.innerWidth > 680) {
+      (document.getElementById("customLngInput") as HTMLInputElement | null)?.focus();
+    }
+  });
+
+  document.getElementById("cancelCustomGeoBtn")?.addEventListener("click", () => {
+    switchCityModalPane("select");
+  });
+
+  document.getElementById("applyCustomGeoBtn")?.addEventListener("click", () => {
+    const rawLng = (document.getElementById("customLngInput") as HTMLInputElement | null)?.value.trim() ?? "";
+    const lngVal = rawLng ? Number(rawLng) : NaN;
+    const errEl = document.getElementById("customGeoError");
+    if (!Number.isFinite(lngVal) || lngVal < -180 || lngVal > 180) {
+      if (errEl) {
+        errEl.textContent = "请输入有效经度数值（范围 -180° 至 180°，东经为正、西经为负）。";
+        errEl.classList.remove("hidden");
+      }
+      return;
+    }
+    errEl?.classList.add("hidden");
+    setCustomGeoMode(true);
+    closeCityPicker();
+  });
+
+  document.getElementById("customLngInput")?.addEventListener("input", updateCustomGeoPreview);
+  document.getElementById("customTzSelect")?.addEventListener("change", updateCustomGeoPreview);
+
   // Sample Demo button
   document.getElementById("trySampleBtn")?.addEventListener("click", () => {
     const sampleBirth: BirthInput = {
@@ -1578,7 +1913,7 @@ function bindEvents() {
       hour: 9,
       minute: 30,
       gender: "male",
-      city: state.cities.includes("深圳") ? "深圳" : state.cities[0],
+      city: "深圳",
       boardType: "tian",
     };
     syncFormFromBirth(sampleBirth, "combined");
@@ -1633,6 +1968,11 @@ function bindEvents() {
       const llmModal = document.getElementById("llmModalBackdrop");
       if (llmModal && !llmModal.classList.contains("hidden")) {
         closeLlmModal();
+        return;
+      }
+      const cityModal = document.getElementById("cityModalBackdrop");
+      if (cityModal?.classList.contains("is-open")) {
+        closeCityPicker();
         return;
       }
       const drawer = document.getElementById("aiDrawerBackdrop");
@@ -1775,6 +2115,83 @@ function initCelestialDial() {
   const cx = 180;
   const cy = 180;
 
+  // Faint Star-Chart Meridian Backdrop (星图经纬底纹)
+  const backdropGroup = document.getElementById("dialBackdropGrid");
+  if (backdropGroup && backdropGroup.childElementCount === 0) {
+    const frag = document.createDocumentFragment();
+    [206, 224].forEach((r, idx) => {
+      const c = document.createElementNS(ns, "circle");
+      c.setAttribute("cx", String(cx));
+      c.setAttribute("cy", String(cy));
+      c.setAttribute("r", String(r));
+      c.setAttribute("stroke", "currentColor");
+      c.setAttribute("stroke-opacity", idx === 0 ? "0.08" : "0.055");
+      c.setAttribute("stroke-width", "0.55");
+      frag.appendChild(c);
+    });
+    for (let i = 0; i < 16; i++) {
+      const rad = ((i * 22.5 - 90) * Math.PI) / 180;
+      const line = document.createElementNS(ns, "line");
+      line.setAttribute("x1", (cx + 172 * Math.cos(rad)).toFixed(2));
+      line.setAttribute("y1", (cy + 172 * Math.sin(rad)).toFixed(2));
+      line.setAttribute("x2", (cx + 230 * Math.cos(rad)).toFixed(2));
+      line.setAttribute("y2", (cy + 230 * Math.sin(rad)).toFixed(2));
+      line.setAttribute("stroke", "currentColor");
+      line.setAttribute("stroke-opacity", i % 2 === 0 ? "0.08" : "0.045");
+      line.setAttribute("stroke-width", "0.5");
+      frag.appendChild(line);
+    }
+    backdropGroup.appendChild(frag);
+  }
+
+  // Outer Eight Trigrams Ring (淡墨八卦外环 · 后天八卦方位：上南离、下北坎)
+  const baguaGroup = document.getElementById("dialBaguaRing");
+  if (baguaGroup && baguaGroup.childElementCount === 0) {
+    // 1 = Yang (solid bar), 0 = Yin (broken bar), outer-to-inner order
+    const trigrams: [number, number, number][] = [
+      [1, 0, 1], // 离 (South / Top)
+      [0, 0, 0], // 坤 (SW)
+      [0, 1, 1], // 兑 (West)
+      [1, 1, 1], // 乾 (NW)
+      [0, 1, 0], // 坎 (North / Bottom)
+      [1, 0, 0], // 艮 (NE)
+      [0, 0, 1], // 震 (East)
+      [1, 1, 0], // 巽 (SE)
+    ];
+    const frag = document.createDocumentFragment();
+    trigrams.forEach((bars, idx) => {
+      const deg = idx * 45;
+      const g = document.createElementNS(ns, "g");
+      g.setAttribute("transform", `rotate(${deg} ${cx} ${cy})`);
+      bars.forEach((isYang, rowIdx) => {
+        const y = cy - 196 + rowIdx * 4.8;
+        if (isYang) {
+          const rect = document.createElementNS(ns, "rect");
+          rect.setAttribute("x", String(cx - 10));
+          rect.setAttribute("y", y.toFixed(2));
+          rect.setAttribute("width", "20");
+          rect.setAttribute("height", "2.1");
+          rect.setAttribute("fill", "currentColor");
+          rect.setAttribute("fill-opacity", "0.17");
+          g.appendChild(rect);
+        } else {
+          [-10, 2].forEach((dx) => {
+            const rect = document.createElementNS(ns, "rect");
+            rect.setAttribute("x", String(cx + dx));
+            rect.setAttribute("y", y.toFixed(2));
+            rect.setAttribute("width", "8");
+            rect.setAttribute("height", "2.1");
+            rect.setAttribute("fill", "currentColor");
+            rect.setAttribute("fill-opacity", "0.17");
+            g.appendChild(rect);
+          });
+        }
+      });
+      frag.appendChild(g);
+    });
+    baguaGroup.appendChild(frag);
+  }
+
   const ticksGroup = document.getElementById("dialVernierTicks");
   if (ticksGroup && ticksGroup.childElementCount === 0) {
     const frag = document.createDocumentFragment();
@@ -1888,7 +2305,7 @@ async function boot() {
   let pendingPayload: Record<string, unknown> | undefined;
   mcpApp.ontoolresult = (result) => {
     const sc = result.structuredContent as Record<string, unknown> | undefined;
-    if (document.getElementById("citySelect")?.children.length) {
+    if (state.formInitialized) {
       applyMcpToolPayload(sc);
     } else {
       pendingPayload = sc;
@@ -1929,9 +2346,6 @@ async function boot() {
 
   const meta = await apiFetchMeta();
   if (meta) {
-    if (Array.isArray(meta.cities) && meta.cities.length > 0) {
-      state.cities = meta.cities;
-    }
     state.hasServerInviteMode = Boolean(meta.hasServerInviteMode);
     if (!savedLlm && !state.hasServerInviteMode) {
       state.llmSettings.mode = "byok";

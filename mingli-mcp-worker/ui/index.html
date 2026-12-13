@@ -46,11 +46,35 @@
               <p class="hero-sub">
                 「知常明机，顺时而动」 · 子平四大经典 × 王亭之中州派紫微 · 71 篇原典考工
               </p>
+
+              <div class="wuxing-strip" aria-label="五行生克色标">
+                <span class="wx-item"><i class="wx-dot wx-wood"></i>木</span>
+                <span class="wx-sep">·</span>
+                <span class="wx-item"><i class="wx-dot wx-fire"></i>火</span>
+                <span class="wx-sep">·</span>
+                <span class="wx-item"><i class="wx-dot wx-earth"></i>土</span>
+                <span class="wx-sep">·</span>
+                <span class="wx-item"><i class="wx-dot wx-metal"></i>金</span>
+                <span class="wx-sep">·</span>
+                <span class="wx-item"><i class="wx-dot wx-water"></i>水</span>
+                <span class="wuxing-seal" aria-hidden="true">顺时</span>
+              </div>
+
+              <div class="hero-edition-note" aria-hidden="true">
+                <span>子平四柱 · 真太阳时经度校准</span>
+                <span>原典考工第七十一篇</span>
+              </div>
             </div>
 
-            <!-- Fine-Engraved Dynamic Celestial Almanac Armillary Dial (浑天岁时仪) -->
+            <!-- Fine-Engraved Dynamic Celestial Almanac Armillary Dial (浑天岁时仪 · 含八卦与星图底纹) -->
             <div class="hero-dial" aria-hidden="true">
-              <svg id="celestialDialSvg" viewBox="0 0 360 360" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <svg id="celestialDialSvg" viewBox="-48 -48 456 456" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <!-- Faint Star-Chart Meridian Backdrop (星图经纬底纹) -->
+                <g id="dialBackdropGrid" class="dial-backdrop-grid"></g>
+
+                <!-- Outer Eight Trigrams Ring (淡墨八卦外环 · Ultra-Slow CCW) -->
+                <g id="dialBaguaRing" class="dial-layer-bagua"></g>
+
                 <!-- Static Architectural Bezel & Hairline Crosshairs -->
                 <g class="dial-static-frame">
                   <circle cx="180" cy="180" r="171" stroke="currentColor" stroke-opacity="0.14" stroke-width="0.6" />
@@ -134,7 +158,12 @@
           <!-- Wusilan Birth Record Ledger -->
           <div class="ledger-section">
             <div class="ledger-tab-row">
-              <span class="ledger-tab-tag">生辰命帖 · BIRTH RECORD LEDGER</span>
+              <span class="ledger-tab-tag">
+                <svg class="fishtail-mark" viewBox="0 0 8 18" width="8" height="18" aria-hidden="true"><path d="M1 1 L6 9 L1 17 M4 1 L7 9 L4 17" fill="none" stroke="currentColor" stroke-width="0.85"/></svg>
+                <span>生辰命帖 · BIRTH RECORD LEDGER</span>
+                <svg class="fishtail-mark" viewBox="0 0 8 18" width="8" height="18" aria-hidden="true"><path d="M7 1 L2 9 L7 17 M4 1 L1 9 L4 17" fill="none" stroke="currentColor" stroke-width="0.85"/></svg>
+              </span>
+              <span class="ledger-pillars-note" aria-hidden="true">年柱 · 月柱 · 日柱 · 时柱</span>
             </div>
 
             <form id="birthForm" class="ledger-frame">
@@ -186,11 +215,22 @@
                   </div>
                 </div>
 
-                <div class="ledger-cell">
+                <div class="ledger-cell ledger-city-cell">
                   <span class="ledger-label">出生地点</span>
-                  <div class="inline-city-wrap">
-                    <select id="citySelect" aria-label="出生地点"></select>
-                    <span class="city-note">（校真太阳时 / 夏令时）</span>
+                  <div class="city-picker-root" id="cityPickerRoot">
+                    <div class="inline-city-wrap">
+                      <button
+                        type="button"
+                        id="cityTriggerBtn"
+                        class="city-trigger-btn"
+                        aria-haspopup="dialog"
+                        aria-controls="cityModalBackdrop"
+                      >
+                        <span id="cityTriggerLabel" class="city-trigger-label">默认（北京时间 120°E）</span>
+                        <span class="city-trigger-caret" aria-hidden="true">▾</span>
+                      </button>
+                      <span class="city-note" id="cityCalibrationHint">120.00°E · 经差 +0分 · 自动校夏令时</span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -396,6 +436,108 @@
             <div id="chatThread" class="chat-thread hidden"></div>
           </div>
         </aside>
+      </div>
+
+      <!-- Modal / Bottom-Sheet: Universal City & Longitude Picker -->
+      <div id="cityModalBackdrop" class="city-modal-backdrop" aria-hidden="true">
+        <div class="city-modal-card" role="dialog" aria-modal="true" aria-labelledby="cityModalTitle">
+          <div class="city-modal-header">
+            <div class="city-modal-title-group">
+              <span class="eyebrow">真太阳时经度校准</span>
+              <div class="city-modal-title-row">
+                <h3 id="cityModalTitle">选择出生地点</h3>
+                <span id="cityModalCurrentTag" class="city-current-tag">默认</span>
+              </div>
+            </div>
+            <button type="button" id="closeCityModalBtn" class="icon-btn" aria-label="关闭地区选择">✕</button>
+          </div>
+
+          <!-- Pane A: Search & Province/City Browser -->
+          <div id="cityModalSelectPane" class="city-modal-pane">
+            <div class="city-modal-search-bar">
+              <input
+                type="search"
+                id="citySearchInput"
+                class="city-modal-search-input"
+                placeholder="输入城市或省份关键词搜索（如：深圳、苏州、香港、纽约）…"
+                autocomplete="off"
+                aria-label="搜索出生地点"
+              />
+              <button
+                type="button"
+                id="citySearchClearBtn"
+                class="city-search-clear hidden"
+                aria-label="清空搜索"
+              >✕</button>
+            </div>
+
+            <div class="city-popular-bar" id="cityPopularBar"></div>
+
+            <div id="cityBrowseView" class="city-browse-grid">
+              <div class="city-prov-col" id="cityProvinceList"></div>
+              <div class="city-list-col" id="cityGridList"></div>
+            </div>
+
+            <div id="citySearchView" class="city-search-results hidden"></div>
+          </div>
+
+          <!-- Pane B: Manual Custom Longitude -->
+          <div id="cityModalCustomPane" class="city-modal-pane city-custom-pane hidden">
+            <p class="muted small-note">
+              若出生地为县城或海外小城，可填当地经度与标准时区，系统将自动换算真太阳时偏差。
+            </p>
+            <div class="city-custom-form">
+              <div class="field">
+                <label for="customCityNameInput">地名（选填）</label>
+                <input
+                  type="text"
+                  id="customCityNameInput"
+                  placeholder="例如：某县 / 海外小城"
+                  autocomplete="off"
+                />
+              </div>
+              <div class="field">
+                <label for="customLngInput">经度（东经为正，西经为负，-180° 至 180°）</label>
+                <input
+                  type="number"
+                  id="customLngInput"
+                  step="0.01"
+                  min="-180"
+                  max="180"
+                  placeholder="例如：113.50 或 -118.24"
+                />
+              </div>
+              <div class="field">
+                <label for="customTzSelect">标准时区</label>
+                <select id="customTzSelect">
+                  <option value="8" selected>UTC+8（北京 / 港澳台 / 新马）</option>
+                  <option value="9">UTC+9（日本 / 韩国）</option>
+                  <option value="7">UTC+7（东南亚）</option>
+                  <option value="10">UTC+10（悉尼 / 墨尔本）</option>
+                  <option value="12">UTC+12（新西兰）</option>
+                  <option value="0">UTC+0（英国）</option>
+                  <option value="1">UTC+1（中欧）</option>
+                  <option value="-5">UTC-5（美东 / 多伦多）</option>
+                  <option value="-6">UTC-6（美中）</option>
+                  <option value="-8">UTC-8（美西 / 温哥华）</option>
+                </select>
+              </div>
+              <div id="customGeoPreviewHint" class="city-custom-preview"></div>
+              <div id="customGeoError" class="alert-error city-custom-error hidden"></div>
+            </div>
+            <div class="city-custom-actions">
+              <button type="button" id="cancelCustomGeoBtn" class="btn-subtle">返回城市列表</button>
+              <button type="button" id="applyCustomGeoBtn" class="btn-primary">确认使用此坐标</button>
+            </div>
+          </div>
+
+          <div class="city-modal-foot">
+            <span class="tiny muted">覆盖全国 34 省区 360+ 地级市、港澳台及 24 海外城市</span>
+            <button type="button" id="toggleCustomGeoBtn" class="city-custom-trigger">
+              找不到？手动填经度
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- Modal: BYOK API Key & Friends Invite Code Settings -->

@@ -1,4 +1,13 @@
 import { Solar, Lunar } from "lunar-typescript";
+import {
+  CITIES,
+  LOCATION_GROUPS,
+  findLocation,
+  type CityInfo,
+  type LocationRegion,
+} from "./locations";
+
+export { CITIES, LOCATION_GROUPS, findLocation, type CityInfo, type LocationRegion };
 
 export type Gender = "male" | "female";
 export type CalendarType = "solar" | "lunar";
@@ -15,53 +24,10 @@ export interface BirthInput {
   minute?: number | null;
   gender: Gender;
   city?: string;
+  longitude?: number | null; // optional custom longitude (-180..180, East positive)
+  tzOffset?: number | null; // optional standard UTC offset in hours (default 8)
   boardType?: ZiweiBoardType;
 }
-
-export interface CityInfo {
-  name: string;
-  lng: number;
-  region: "mainland" | "hk" | "tw";
-}
-
-export const CITIES: CityInfo[] = [
-  { name: "默认（北京时间 120°E）", lng: 120.0, region: "mainland" },
-  { name: "北京", lng: 116.41, region: "mainland" },
-  { name: "上海", lng: 121.47, region: "mainland" },
-  { name: "广州", lng: 113.26, region: "mainland" },
-  { name: "深圳", lng: 114.06, region: "mainland" },
-  { name: "香港", lng: 114.17, region: "hk" },
-  { name: "台北", lng: 121.56, region: "tw" },
-  { name: "杭州", lng: 120.16, region: "mainland" },
-  { name: "南京", lng: 118.80, region: "mainland" },
-  { name: "苏州", lng: 120.58, region: "mainland" },
-  { name: "成都", lng: 104.07, region: "mainland" },
-  { name: "重庆", lng: 106.55, region: "mainland" },
-  { name: "武汉", lng: 114.31, region: "mainland" },
-  { name: "西安", lng: 108.94, region: "mainland" },
-  { name: "天津", lng: 117.20, region: "mainland" },
-  { name: "长沙", lng: 112.94, region: "mainland" },
-  { name: "郑州", lng: 113.62, region: "mainland" },
-  { name: "青岛", lng: 120.38, region: "mainland" },
-  { name: "济南", lng: 117.12, region: "mainland" },
-  { name: "厦门", lng: 118.09, region: "mainland" },
-  { name: "福州", lng: 119.30, region: "mainland" },
-  { name: "合肥", lng: 117.23, region: "mainland" },
-  { name: "南昌", lng: 115.86, region: "mainland" },
-  { name: "沈阳", lng: 123.43, region: "mainland" },
-  { name: "大连", lng: 121.61, region: "mainland" },
-  { name: "长春", lng: 125.32, region: "mainland" },
-  { name: "哈尔滨", lng: 126.53, region: "mainland" },
-  { name: "石家庄", lng: 114.51, region: "mainland" },
-  { name: "太原", lng: 112.55, region: "mainland" },
-  { name: "昆明", lng: 102.83, region: "mainland" },
-  { name: "贵阳", lng: 106.63, region: "mainland" },
-  { name: "南宁", lng: 108.37, region: "mainland" },
-  { name: "海口", lng: 110.20, region: "mainland" },
-  { name: "兰州", lng: 103.83, region: "mainland" },
-  { name: "乌鲁木齐", lng: 87.62, region: "mainland" },
-  { name: "拉萨", lng: 91.14, region: "mainland" },
-];
 
 const STEMS = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"] as const;
 const BRANCHES = ["子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"] as const;
@@ -108,15 +74,15 @@ export function getTenGod(dayStem: string, targetStem: string): string {
   return "比肩";
 }
 
-// Check historical Daylight Saving Time (per Zhongzhou lecture notes & Chinese DST history)
-function checkHistoricalDst(y: number, m: number, d: number, region: "mainland" | "hk" | "tw"): boolean {
+// Check historical Daylight Saving Time (per Zhongzhou lecture notes & Greater China DST history)
+function checkHistoricalDst(y: number, m: number, d: number, region: LocationRegion): boolean {
   const md = m * 100 + d;
   if (region === "mainland") {
     if (y === 1986 && md >= 504 && md <= 914) return true;
     if (y >= 1987 && y <= 1991 && md >= 412 && md <= 915) return true;
     return false;
   }
-  if (region === "hk") {
+  if (region === "hk" || region === "mo") {
     if (y === 1941 && md >= 401 && md <= 930) return true;
     if (y >= 1946 && y <= 1976 && md >= 418 && md <= 1020) return true;
     if (y === 1979 && md >= 513 && md <= 1021) return true;
@@ -128,6 +94,7 @@ function checkHistoricalDst(y: number, m: number, d: number, region: "mainland" 
     if (y === 1979 && md >= 701 && md <= 930) return true;
     return false;
   }
+  // Overseas cities vary widely by country/year; user is prompted in UI if born during local DST
   return false;
 }
 
@@ -374,7 +341,25 @@ export function buildFullCharts(input: BirthInput, targetDate = new Date()) {
   const rawHour = hasBirthTime ? input.hour! : 12;
   const rawMinute = hasBirthTime ? (input.minute ?? 0) : 0;
 
-  const cityObj = CITIES.find((c) => c.name === input.city) ?? CITIES[0];
+  const cityObj = findLocation(input.city);
+  const useCustomLng =
+    typeof input.longitude === "number" &&
+    Number.isFinite(input.longitude) &&
+    input.longitude >= -180 &&
+    input.longitude <= 180;
+  const effectiveLng = useCustomLng ? input.longitude! : cityObj.lng;
+  const effectiveTz =
+    useCustomLng &&
+    typeof input.tzOffset === "number" &&
+    Number.isFinite(input.tzOffset) &&
+    input.tzOffset >= -12 &&
+    input.tzOffset <= 14
+      ? input.tzOffset
+      : cityObj.tzOffset;
+  const effectiveCityName =
+    useCustomLng && input.city?.trim()
+      ? input.city.trim()
+      : cityObj.name;
 
   // Convert input date to initial Solar
   let baseSolar: Solar;
@@ -392,11 +377,16 @@ export function buildFullCharts(input: BirthInput, targetDate = new Date()) {
   let trueSolar = baseSolar;
 
   if (hasBirthTime) {
+    const dstRegion: LocationRegion = useCustomLng
+      ? effectiveTz === 8
+        ? "mainland"
+        : "overseas"
+      : cityObj.region;
     dstDeducted = checkHistoricalDst(
       baseSolar.getYear(),
       baseSolar.getMonth(),
       baseSolar.getDay(),
-      cityObj.region
+      dstRegion
     );
     const startOfYear = new Date(Date.UTC(baseSolar.getYear(), 0, 1));
     const curUtc = new Date(
@@ -409,8 +399,10 @@ export function buildFullCharts(input: BirthInput, targetDate = new Date()) {
       )
     );
     const dayOfYear = Math.floor((curUtc.getTime() - startOfYear.getTime()) / 86400000) + 1;
-    const lngDeltaMin = (cityObj.lng - 120.0) * 4;
-    const eotMin = cityObj.name.startsWith("默认") ? 0 : equationOfTimeMinutes(dayOfYear);
+    const stdMeridian = effectiveTz * 15;
+    const lngDeltaMin = (effectiveLng - stdMeridian) * 4;
+    const isDefaultBeijing = !useCustomLng && cityObj.name.startsWith("默认");
+    const eotMin = isDefaultBeijing ? 0 : equationOfTimeMinutes(dayOfYear);
     const dstMin = dstDeducted ? -60 : 0;
     offsetMinutes = Math.round(lngDeltaMin + eotMin + dstMin);
 
@@ -438,8 +430,8 @@ export function buildFullCharts(input: BirthInput, targetDate = new Date()) {
 
   const calibration: TimeCalibration = {
     hasBirthTime,
-    city: cityObj.name,
-    longitude: cityObj.lng,
+    city: effectiveCityName,
+    longitude: effectiveLng,
     dstDeducted,
     offsetMinutes,
     trueSolarYmdHm: `${trueSolar.getYear()}-${String(trueSolar.getMonth()).padStart(2, "0")}-${String(

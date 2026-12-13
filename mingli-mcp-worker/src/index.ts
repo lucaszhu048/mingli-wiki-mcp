@@ -124,6 +124,21 @@ function parseBirthInput(raw: Record<string, unknown> | undefined): BirthInput {
   const boardType: ZiweiBoardType =
     raw.boardType === "di" || raw.boardType === "ren" ? raw.boardType : "tian";
 
+  let longitude: number | null = null;
+  if (raw.longitude !== null && raw.longitude !== undefined && raw.longitude !== "") {
+    const lng = Number(raw.longitude);
+    if (Number.isFinite(lng) && lng >= -180 && lng <= 180) {
+      longitude = lng;
+    }
+  }
+  let tzOffset: number | null = null;
+  if (raw.tzOffset !== null && raw.tzOffset !== undefined && raw.tzOffset !== "") {
+    const tz = Number(raw.tzOffset);
+    if (Number.isFinite(tz) && tz >= -12 && tz <= 14) {
+      tzOffset = tz;
+    }
+  }
+
   return {
     calendar,
     year,
@@ -134,6 +149,8 @@ function parseBirthInput(raw: Record<string, unknown> | undefined): BirthInput {
     minute,
     gender,
     city,
+    longitude,
+    tzOffset,
     boardType,
   };
 }
