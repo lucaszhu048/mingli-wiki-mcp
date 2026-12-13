@@ -27,6 +27,10 @@ import {
   type LlmConfigInput,
   type WorkerEnv,
 } from "./engine/llm";
+import {
+  retrieveWikiForQuestion,
+  type RetrievedWikiDoc,
+} from "./engine/wiki-navigator";
 
 const APP_URI = "ui://mingli/app.html";
 
@@ -196,7 +200,16 @@ async function handleAskQuestion(
   history: { role: "user" | "assistant"; content: string }[],
   llm: LlmConfigInput | undefined,
   env: WorkerEnv
-): Promise<{ answer: string; modelUsed: string; isBoundaryNotice?: boolean }> {
+): Promise<{
+  answer: string;
+  modelUsed: string;
+  isBoundaryNotice?: boolean;
+  wikiNav?: {
+    mode: "llm-wiki" | "fallback-graph";
+    reason: string;
+    docs: RetrievedWikiDoc[];
+  };
+}> {
   const cleanQ = question.trim();
   if (!cleanQ) {
     throw new Error("请输入你想咨询的具体问题。");
@@ -227,12 +240,33 @@ async function handleAskQuestion(
         .map((m) => ({ role: m.role, content: m.content.slice(0, 2000) }))
     : [];
 
+  // Step 1: Pure LLM Wiki Navigation (reads 66-note index, picks 3-4 notes + 1-hop [[WikiLinks]], with automatic fallback)
+  const wikiRetrieval = await retrieveWikiForQuestion(
+    reading,
+    cleanQ,
+    llm ?? {},
+    env
+  );
+
+  // Step 2: Deep Synthesis with Full Selected Wiki Bodies + Natal/Annual/7-Day Charts
   const { systemPrompt, messages } = buildMasterLlmPrompts(
     reading,
     cleanQ,
-    cleanHistory
+    cleanHistory,
+    wikiRetrieval
   );
-  return callLlmCompletion(systemPrompt, messages, llm ?? {}, env);
+  const res = await callLlmCompletion(systemPrompt, messages, llm ?? {}, env, {
+    temperature: 0.65,
+    maxTokens: 2400,
+  });
+  return {
+    ...res,
+    wikiNav: {
+      mode: wikiRetrieval.mode,
+      reason: wikiRetrieval.reason,
+      docs: wikiRetrieval.docs,
+    },
+  };
 }
 
 function createMingliMcpServer(env: WorkerEnv): McpServer {

@@ -1,4 +1,5 @@
 import { WIKI_DATA } from "../generated/wiki-data";
+import type { WikiRetrievalResult } from "./wiki-navigator";
 import {
   type BirthInput,
   type BaziChart,
@@ -757,7 +758,8 @@ export function buildCompleteReading(
 export function buildMasterLlmPrompts(
   reading: FullReadingResult,
   question: string,
-  history: { role: "user" | "assistant"; content: string }[] = []
+  history: { role: "user" | "assistant"; content: string }[] = [],
+  wikiRetrieval?: WikiRetrievalResult
 ) {
   const schoolDesc =
     reading.effectiveSchool === "combined"
@@ -783,6 +785,11 @@ export function buildMasterLlmPrompts(
         .join(" | ")
     : "（未启用紫微斗数盘）";
 
+  const cycleSummary = [
+    `• 当前大运：${reading.persona.currentCycleSummary}`,
+    ...reading.topics.year.keyPoints.slice(0, 2).map((kp) => `• ${kp}`),
+  ].join("\n");
+
   const weeklySummary = reading.weekly.days
     .map(
       (d) =>
@@ -794,26 +801,35 @@ export function buildMasterLlmPrompts(
     .map((e, idx) => `${idx + 1}. 【${e.source}】${e.title}：${e.excerpt}`)
     .join("\n");
 
+  const wikiSection = wikiRetrieval?.promptBlock
+    ? `\n\n【本次 LLM Wiki 自主翻阅的典籍正文与[[双链]]关联（${
+        wikiRetrieval.mode === "llm-wiki" ? "LLM 索引选读" : "图谱双链匹配"
+      }：${wikiRetrieval.reason}）】\n${wikiRetrieval.promptBlock}`
+    : "";
+
   const systemPrompt = `你是一位深谙中国传统命理经典的现代个人命运决策顾问。
 当前分析流派模式：${schoolDesc}
 
-你必须严格基于下方系统精算的【零幻觉命盘数据】与【幕后召回的原典法则】为用户提供解答，严禁自行重新排盘或篡改干支星曜！
+你必须严格基于下方系统精算的【零幻觉命盘数据】、【岁运流年明细】与【本次 LLM Wiki 翻阅的典籍正文】为用户提供解答，严禁自行重新排盘、篡改干支星曜或编造未提供的古籍条文！
 
 输出风格铁律：
 1. **结论先行，直给答案**：针对用户具体问题，第一段直接给出清晰的倾向判断、核心时机窗口与关键卡点，拒绝模棱两可的正确的废话。
 2. **全程说现代人话**：把深奥术语翻译成现代职场、财务、情感与心理语言（术语仅在括号内极少量点缀说明原因）。
 3. **非宿命论，重行动处方**：秉承王亭之中州派“不认宿命、知机趋避”精神，给出 3 条具体可执行的现实行动建议。
-4. **有理有据**：在结尾用简短 2～3 行点明本次推演所依据的典籍法则，增强可信度。`;
+4. **有理有据**：在结尾用简短 2～3 行点明本次推演实际援引的经典词条与核心法则，增强可信度。`;
 
   const contextMessage = `【用户精准排盘数据（${reading.calibration.trueSolarYmdHm} 真太阳时）】
 • 八字盘：${baziSummary}
 • 紫微盘：${ziweiSummary}
 
+【大运与今年（${reading.today.yearGanZhi}年）流年精算】
+${cycleSummary}
+
 【今日（${reading.today.dateYmd}）与未来7日流日精算】
 ${weeklySummary}
 
-【幕后命中的经典原典依据】
-${evidenceBlock}
+【基石原典速查（调候/十干/命宫四化）】
+${evidenceBlock}${wikiSection}
 
 【用户当前提问】
 ${question}`;

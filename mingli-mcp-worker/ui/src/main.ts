@@ -20,6 +20,7 @@ import type {
   LlmConfigInput,
   LlmProvider,
 } from "../../src/engine/llm";
+import type { RetrievedWikiDoc } from "../../src/engine/wiki-navigator";
 
 interface MetaPayload {
   version: string;
@@ -37,11 +38,18 @@ interface StoredLlmSettings {
   model: string;
 }
 
+interface WikiNavTrace {
+  mode: "llm-wiki" | "fallback-graph";
+  reason: string;
+  docs: RetrievedWikiDoc[];
+}
+
 interface ChatItem {
   role: "user" | "assistant";
   content: string;
   meta?: string;
   isError?: boolean;
+  wikiNav?: WikiNavTrace;
 }
 
 const STORAGE_PROFILE_KEY = "mingli_advisor_v2_profile";
@@ -304,7 +312,12 @@ async function apiAskQuestion(
   question: string,
   history: { role: "user" | "assistant"; content: string }[],
   llm: LlmConfigInput
-): Promise<{ answer: string; modelUsed: string; isBoundaryNotice?: boolean }> {
+): Promise<{
+  answer: string;
+  modelUsed: string;
+  isBoundaryNotice?: boolean;
+  wikiNav?: WikiNavTrace;
+}> {
   if (state.inMcpHost) {
     const res = await mcpApp.callServerTool({
       name: "app_ask_llm",
@@ -317,13 +330,21 @@ async function apiAskQuestion(
       },
     });
     const sc = res.structuredContent as
-      | { ok?: boolean; answer?: string; modelUsed?: string; isBoundaryNotice?: boolean; error?: string }
+      | {
+          ok?: boolean;
+          answer?: string;
+          modelUsed?: string;
+          isBoundaryNotice?: boolean;
+          wikiNav?: WikiNavTrace;
+          error?: string;
+        }
       | undefined;
     if (sc?.answer) {
       return {
         answer: sc.answer,
         modelUsed: sc.modelUsed ?? "AI",
         isBoundaryNotice: sc.isBoundaryNotice,
+        wikiNav: sc.wikiNav,
       };
     }
     throw new Error(sc?.error ?? "AI 深度问答调用失败");
@@ -339,6 +360,7 @@ async function apiAskQuestion(
     answer?: string;
     modelUsed?: string;
     isBoundaryNotice?: boolean;
+    wikiNav?: WikiNavTrace;
     error?: string;
   };
   if (!resp.ok || !data.ok || !data.answer) {
@@ -348,6 +370,7 @@ async function apiAskQuestion(
     answer: data.answer,
     modelUsed: data.modelUsed ?? "AI",
     isBoundaryNotice: data.isBoundaryNotice,
+    wikiNav: data.wikiNav,
   };
 }
 
@@ -776,7 +799,7 @@ function renderFortuneView(r: FullReadingResult) {
       <span class="source-pill source-classic">历法干支 · 依原典</span>
     </div>
 
-    <p class="slip-advice">${escapeHtml(t.headline)}。${escapeHtml(t.masterTip)}</p>
+    <p class="slip-advice">${escapeHtml(t.masterTip.includes(t.headline) ? t.masterTip : `${t.headline}。${t.masterTip}`)}</p>
 
     <div class="signal-tags">
       ${sigs.map((s) => `<span class="sig-tag">${escapeHtml(s)}</span>`).join("")}
@@ -1152,10 +1175,41 @@ function renderChatThread() {
       if (item.role === "user") {
         return `<div class="chat-msg user">${escapeHtml(item.content)}</div>`;
       }
+      const wikiHtml =
+        item.wikiNav && item.wikiNav.docs.length > 0
+          ? `
+            <details class="wiki-cite-box">
+              <summary class="wiki-cite-summary">
+                <span>${
+                  item.wikiNav.mode === "llm-wiki"
+                    ? "LLM Wiki 自主翻阅原典"
+                    : "知识图谱双链匹配原典"
+                }（${item.wikiNav.docs.length} 篇）</span>
+                <span class="wiki-cite-reason">${escapeHtml(item.wikiNav.reason)}</span>
+              </summary>
+              <ul class="wiki-cite-list">
+                ${item.wikiNav.docs
+                  .map((d) => {
+                    const meta = [d.book, d.volume, d.pages].filter(Boolean).join(" · ");
+                    return `<li>
+                      <span class="wiki-role-tag ${d.role === "primary" ? "is-primary" : "is-linked"}">${
+                        d.role === "primary" ? "精读" : "双链"
+                      }</span>
+                      <strong>《${escapeHtml(d.title)}》</strong>
+                      ${meta ? `<span class="wiki-cite-meta">${escapeHtml(meta)}</span>` : ""}
+                      <span class="wiki-cite-via">· ${escapeHtml(d.via)}</span>
+                    </li>`;
+                  })
+                  .join("")}
+              </ul>
+            </details>
+          `
+          : "";
       return `
         <div class="chat-msg assistant" ${item.isError ? 'style="border-color:var(--crimson)"' : ""}>
           ${item.meta ? `<div class="msg-meta">${escapeHtml(item.meta)}</div>` : ""}
           <div class="msg-body">${renderMarkdown(item.content)}</div>
+          ${wikiHtml}
         </div>
       `;
     })
@@ -1191,8 +1245,8 @@ async function submitCustomQuestion() {
   state.chatHistory.push({ role: "user", content: question });
   state.chatHistory.push({
     role: "assistant",
-    content: "正在结合你的精准八字、中州紫微十二宫与幕后经典原典推演中，请稍候…",
-    meta: "知机推演引擎",
+    content: "正在按 LLM Wiki 全库索引自主挑选典籍、循双链精读并结合命盘深度推演，请稍候…",
+    meta: "知机 LLM Wiki 推演引擎",
   });
   inputEl.value = "";
   renderChatThread();
@@ -1214,7 +1268,8 @@ async function submitCustomQuestion() {
           : state.reading.effectiveSchool === "ziwei"
           ? "中州派紫微斗数"
           : "子平八字"
-      }`,
+      }${res.wikiNav ? ` · 已阅 ${res.wikiNav.docs.length} 篇原典` : ""}`,
+      wikiNav: res.wikiNav,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : "调用失败";
@@ -1227,7 +1282,7 @@ async function submitCustomQuestion() {
   } finally {
     state.isAsking = false;
     askBtn.disabled = false;
-    askBtn.textContent = "发起命理深度解答";
+    askBtn.textContent = "发起深度推演";
     renderChatThread();
   }
 }

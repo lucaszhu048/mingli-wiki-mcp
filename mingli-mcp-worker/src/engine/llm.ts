@@ -82,13 +82,21 @@ function resolveCredentials(cfg: LlmConfigInput, env: WorkerEnv): {
   throw new Error("请先在右上角填入你的大模型 API Key，或输入亲友体验码后再发起 AI 深度对话。");
 }
 
+export interface LlmCallOptions {
+  temperature?: number;
+  maxTokens?: number;
+}
+
 export async function callLlmCompletion(
   systemPrompt: string,
   messages: { role: "user" | "assistant"; content: string }[],
   cfg: LlmConfigInput,
-  env: WorkerEnv
+  env: WorkerEnv,
+  options?: LlmCallOptions
 ): Promise<{ answer: string; modelUsed: string }> {
   const cred = resolveCredentials(cfg, env);
+  const temperature = options?.temperature ?? 0.65;
+  const maxTokens = options?.maxTokens ?? 2200;
 
   if (cred.provider === "gemini") {
     const url = `${cred.baseUrl}/models/${encodeURIComponent(cred.model)}:generateContent?key=${encodeURIComponent(
@@ -104,7 +112,7 @@ export async function callLlmCompletion(
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents,
-        generationConfig: { temperature: 0.65, maxOutputTokens: 2200 },
+        generationConfig: { temperature, maxOutputTokens: maxTokens },
       }),
     });
     if (!resp.ok) {
@@ -130,7 +138,8 @@ export async function callLlmCompletion(
       },
       body: JSON.stringify({
         model: cred.model,
-        max_tokens: 2200,
+        max_tokens: maxTokens,
+        temperature,
         system: systemPrompt,
         messages,
       }),
@@ -153,8 +162,8 @@ export async function callLlmCompletion(
     },
     body: JSON.stringify({
       model: cred.model,
-      temperature: 0.65,
-      max_tokens: 2200,
+      temperature,
+      max_tokens: maxTokens,
       messages: [{ role: "system", content: systemPrompt }, ...messages],
     }),
   });
