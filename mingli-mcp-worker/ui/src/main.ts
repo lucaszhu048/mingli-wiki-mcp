@@ -97,6 +97,7 @@ const state = {
   activeView: "fortune" as "fortune" | "topics" | "profile",
   selectedDayIndex: 0,
   selectedTopic: "year" as Exclude<TopicKey, "custom">,
+  topicsMode: "kit" as "kit" | "ai",
 
   // AI Consultation state
   llmSettings: {
@@ -108,6 +109,8 @@ const state = {
     model: "gemini-3.5-flash-lite",
   } as StoredLlmSettings,
   chatHistory: [] as ChatItem[],
+  activeTurnIndex: 0,
+  chatViewMode: "single" as "single" | "all",
   isAsking: false,
   pendingQuestionAfterAuth: "" as string,
 };
@@ -180,7 +183,10 @@ function renderMarkdown(md: string): string {
       html.push("<hr/>");
       continue;
     }
-    if (line.startsWith("### ")) {
+    if (line.startsWith("#### ")) {
+      closeList();
+      html.push(`<h5>${renderInlineMd(line.slice(5))}</h5>`);
+    } else if (line.startsWith("### ")) {
       closeList();
       html.push(`<h4>${renderInlineMd(line.slice(4))}</h4>`);
     } else if (line.startsWith("## ") || line.startsWith("# ")) {
@@ -948,9 +954,12 @@ function renderTopicsView(r: FullReadingResult) {
       ${item.actionAdvice.map((ad) => `<li>${escapeHtml(ad)}</li>`).join("")}
     </ol>
     <div class="source-footnote">
-      说明：以上内容由确定性排盘规则即时合成（不调用大模型）。其中干支、神煞、紫微十二宫与《穷通宝鉴》调候忠实对应典籍；强弱百分比与现代行业建议属辅助参考。如需结合具体事件深聊，请使用下方「私人问事深析」。
+      说明：以上内容由确定性排盘规则即时合成（不调用大模型）。其中干支、神煞、紫微十二宫与《穷通宝鉴》调候忠实对应典籍；强弱百分比与现代行业建议属辅助参考。如需结合具体事件深聊，可<button type="button" class="inline-switch-ai-btn js-switch-to-ai">打开「私人问事深析」抽屉 →</button>
     </div>
   `;
+  box.querySelector(".js-switch-to-ai")?.addEventListener("click", () => {
+    openAiDrawer();
+  });
 }
 
 function renderProfileView(r: FullReadingResult) {
@@ -1125,6 +1134,25 @@ function switchView(view: "fortune" | "topics" | "profile") {
   });
 }
 
+function openAiDrawer() {
+  const backdrop = document.getElementById("aiDrawerBackdrop");
+  if (!backdrop) return;
+  backdrop.classList.add("is-open");
+  backdrop.setAttribute("aria-hidden", "false");
+  document.body.style.overflow = "hidden";
+  setTimeout(() => {
+    (document.getElementById("customQuestionInput") as HTMLTextAreaElement | null)?.focus();
+  }, 180);
+}
+
+function closeAiDrawer() {
+  const backdrop = document.getElementById("aiDrawerBackdrop");
+  if (!backdrop) return;
+  backdrop.classList.remove("is-open");
+  backdrop.setAttribute("aria-hidden", "true");
+  document.body.style.overflow = "";
+}
+
 async function computeAndShowReading(birth: BirthInput, school: SchoolMode) {
   const submitBtn = document.getElementById("submitBirthBtn") as HTMLButtonElement;
   const errEl = document.getElementById("formErrorMsg")!;
@@ -1159,81 +1187,175 @@ async function computeAndShowReading(birth: BirthInput, school: SchoolMode) {
 }
 
 // ---- AI Deep Consultation Chat ----
+interface ChatTurn {
+  index: number;
+  user?: ChatItem;
+  assistant?: ChatItem;
+}
+
+function groupChatTurns(): ChatTurn[] {
+  const turns: ChatTurn[] = [];
+  let current: ChatTurn | null = null;
+  for (const item of state.chatHistory) {
+    if (item.role === "user") {
+      current = { index: turns.length, user: item };
+      turns.push(current);
+    } else if (current && !current.assistant) {
+      current.assistant = item;
+    } else {
+      turns.push({ index: turns.length, assistant: item });
+      current = null;
+    }
+  }
+  return turns;
+}
+
+function renderChatItemHtml(item: ChatItem): string {
+  if (item.role === "user") {
+    return `
+      <div class="chat-msg user">
+        <span class="chat-role-mark">问</span>
+        <div class="chat-user-text">${escapeHtml(item.content)}</div>
+      </div>
+    `;
+  }
+  const wikiHtml =
+    item.wikiNav && item.wikiNav.docs.length > 0
+      ? `
+        <details class="wiki-cite-box">
+          <summary class="wiki-cite-summary">
+            <span>${
+              item.wikiNav.mode === "llm-wiki"
+                ? "LLM Wiki 自主翻阅原典"
+                : "知识图谱双链匹配原典"
+            }（${item.wikiNav.docs.length} 篇）</span>
+            <span class="wiki-cite-reason">${escapeHtml(item.wikiNav.reason)}</span>
+          </summary>
+          <ul class="wiki-cite-list">
+            ${item.wikiNav.docs
+              .map((d) => {
+                const meta = [d.book, d.volume, d.pages].filter(Boolean).join(" · ");
+                return `<li>
+                  <span class="wiki-role-tag ${d.role === "primary" ? "is-primary" : "is-linked"}">${
+                    d.role === "primary" ? "精读" : "双链"
+                  }</span>
+                  <strong>《${escapeHtml(d.title)}》</strong>
+                  ${meta ? `<span class="wiki-cite-meta">${escapeHtml(meta)}</span>` : ""}
+                  <span class="wiki-cite-via">· ${escapeHtml(d.via)}</span>
+                </li>`;
+              })
+              .join("")}
+          </ul>
+        </details>
+      `
+      : "";
+  const errorActionHtml = item.isError
+    ? `<div class="chat-error-action"><button type="button" class="btn-subtle btn-sm js-open-llm-modal">立即配置 API Key / 体验码</button></div>`
+    : "";
+  return `
+    <div class="chat-msg assistant ${item.isError ? "is-error" : ""}">
+      <div class="msg-head">
+        <span class="chat-role-mark ${item.isError ? "is-error" : "is-answer"}">${item.isError ? "注" : "答"}</span>
+        ${item.meta ? `<span class="msg-meta">${escapeHtml(item.meta)}</span>` : ""}
+      </div>
+      <div class="msg-body">${renderMarkdown(item.content)}</div>
+      ${errorActionHtml}
+      ${wikiHtml}
+    </div>
+  `;
+}
+
 function renderChatThread() {
   const thread = document.getElementById("chatThread")!;
+  const turnsBar = document.getElementById("chatTurnsBar")!;
   const clearBtn = document.getElementById("clearChatBtn")!;
+  const drawerLabel = document.getElementById("openAiDrawerLabel");
+  const turns = groupChatTurns();
 
-  if (state.chatHistory.length === 0) {
+  if (drawerLabel) {
+    drawerLabel.textContent =
+      turns.length > 0 ? `向大模型深问 · 已存 ${turns.length} 问` : "向大模型深问";
+  }
+
+  if (turns.length === 0) {
     thread.classList.add("hidden");
+    turnsBar.classList.add("hidden");
     clearBtn.classList.add("hidden");
+    const promptsWrap = document.getElementById("quickPromptsWrap") as HTMLDetailsElement | null;
+    if (promptsWrap) promptsWrap.open = true;
     return;
+  }
+
+  if (state.activeTurnIndex < 0 || state.activeTurnIndex >= turns.length) {
+    state.activeTurnIndex = turns.length - 1;
   }
 
   thread.classList.remove("hidden");
   clearBtn.classList.remove("hidden");
 
-  thread.innerHTML = state.chatHistory
-    .map((item) => {
-      if (item.role === "user") {
-        return `
-          <div class="chat-msg user">
-            <span class="chat-role-mark">问</span>
-            <div class="chat-user-text">${escapeHtml(item.content)}</div>
-          </div>
-        `;
-      }
-      const wikiHtml =
-        item.wikiNav && item.wikiNav.docs.length > 0
-          ? `
-            <details class="wiki-cite-box">
-              <summary class="wiki-cite-summary">
-                <span>${
-                  item.wikiNav.mode === "llm-wiki"
-                    ? "LLM Wiki 自主翻阅原典"
-                    : "知识图谱双链匹配原典"
-                }（${item.wikiNav.docs.length} 篇）</span>
-                <span class="wiki-cite-reason">${escapeHtml(item.wikiNav.reason)}</span>
-              </summary>
-              <ul class="wiki-cite-list">
-                ${item.wikiNav.docs
-                  .map((d) => {
-                    const meta = [d.book, d.volume, d.pages].filter(Boolean).join(" · ");
-                    return `<li>
-                      <span class="wiki-role-tag ${d.role === "primary" ? "is-primary" : "is-linked"}">${
-                        d.role === "primary" ? "精读" : "双链"
-                      }</span>
-                      <strong>《${escapeHtml(d.title)}》</strong>
-                      ${meta ? `<span class="wiki-cite-meta">${escapeHtml(meta)}</span>` : ""}
-                      <span class="wiki-cite-via">· ${escapeHtml(d.via)}</span>
-                    </li>`;
-                  })
-                  .join("")}
-              </ul>
-            </details>
-          `
-          : "";
-      const errorActionHtml = item.isError
-        ? `<div class="chat-error-action"><button type="button" class="btn-subtle btn-sm js-open-llm-modal">立即配置 API Key / 体验码</button></div>`
-        : "";
+  // Render 问事签 turn switcher bar
+  turnsBar.classList.remove("hidden");
+  const tabsHtml = turns
+    .map((t, idx) => {
+      const rawQ = (t.user?.content ?? "推演记录").replace(/\s+/g, " ").trim();
+      const shortQ = rawQ.length > 12 ? `${rawQ.slice(0, 12)}…` : rawQ;
+      const isActive = state.chatViewMode === "single" && idx === state.activeTurnIndex;
+      const isLatest = turns.length >= 2 && idx === turns.length - 1;
       return `
-        <div class="chat-msg assistant ${item.isError ? "is-error" : ""}">
-          <div class="msg-head">
-            <span class="chat-role-mark ${item.isError ? "is-error" : "is-answer"}">${item.isError ? "注" : "答"}</span>
-            ${item.meta ? `<span class="msg-meta">${escapeHtml(item.meta)}</span>` : ""}
-          </div>
-          <div class="msg-body">${renderMarkdown(item.content)}</div>
-          ${errorActionHtml}
-          ${wikiHtml}
-        </div>
+        <button type="button" class="chat-turn-tab ${isActive ? "active" : ""}" data-turn-idx="${idx}" title="${escapeHtml(rawQ)}">
+          <span class="chat-turn-num">第${idx + 1}问</span>
+          <span class="chat-turn-label">${escapeHtml(shortQ)}</span>
+          ${isLatest ? `<span class="chat-turn-badge">最新</span>` : ""}
+        </button>
       `;
+    })
+    .join("");
+
+  const modeBtnHtml =
+    turns.length >= 2
+      ? `<button type="button" class="btn-subtle btn-sm chat-view-toggle" id="toggleChatViewModeBtn">${
+          state.chatViewMode === "single" ? `展开全部（${turns.length}）` : "单篇精读"
+        }</button>`
+      : "";
+
+  turnsBar.innerHTML = `
+    <div class="chat-turn-tabs">${tabsHtml}</div>
+    ${modeBtnHtml}
+  `;
+
+  turnsBar.querySelectorAll<HTMLButtonElement>(".chat-turn-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.activeTurnIndex = Number(btn.dataset.turnIdx) || 0;
+      state.chatViewMode = "single";
+      renderChatThread();
+    });
+  });
+
+  document.getElementById("toggleChatViewModeBtn")?.addEventListener("click", () => {
+    state.chatViewMode = state.chatViewMode === "single" ? "all" : "single";
+    renderChatThread();
+  });
+
+  // Render active turn only (single) or all turns (all)
+  const visibleTurns =
+    state.chatViewMode === "all" ? turns : [turns[state.activeTurnIndex]];
+
+  thread.innerHTML = visibleTurns
+    .map((t, idx) => {
+      const parts: string[] = [];
+      if (t.user) parts.push(renderChatItemHtml(t.user));
+      if (t.assistant) parts.push(renderChatItemHtml(t.assistant));
+      const divider =
+        state.chatViewMode === "all" && idx < visibleTurns.length - 1
+          ? `<div class="chat-turn-divider"></div>`
+          : "";
+      return parts.join("") + divider;
     })
     .join("");
 
   thread.querySelectorAll<HTMLButtonElement>(".js-open-llm-modal").forEach((btn) => {
     btn.addEventListener("click", () => openLlmModal());
   });
-
-  thread.scrollTop = thread.scrollHeight;
 }
 
 async function submitCustomQuestion() {
@@ -1280,6 +1402,10 @@ async function submitCustomQuestion() {
     content: "正在按 LLM Wiki 全库索引自主挑选典籍、循双链精读并结合命盘深度推演，请稍候…",
     meta: "知机 LLM Wiki 推演引擎",
   });
+  state.chatViewMode = "single";
+  state.activeTurnIndex = groupChatTurns().length - 1;
+  const promptsWrap = document.getElementById("quickPromptsWrap") as HTMLDetailsElement | null;
+  if (promptsWrap) promptsWrap.open = false;
   inputEl.value = "";
   renderChatThread();
 
@@ -1496,6 +1622,26 @@ function bindEvents() {
     });
   });
 
+  // AI Consultation Slide-Over Drawer open/close
+  document.getElementById("openAiDrawerBtn")?.addEventListener("click", openAiDrawer);
+  document.getElementById("closeAiDrawerBtn")?.addEventListener("click", closeAiDrawer);
+  document.getElementById("aiDrawerBackdrop")?.addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) closeAiDrawer();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      const llmModal = document.getElementById("llmModalBackdrop");
+      if (llmModal && !llmModal.classList.contains("hidden")) {
+        closeLlmModal();
+        return;
+      }
+      const drawer = document.getElementById("aiDrawerBackdrop");
+      if (drawer?.classList.contains("is-open")) {
+        closeAiDrawer();
+      }
+    }
+  });
+
   // 5 Topic buttons
   document.querySelectorAll<HTMLButtonElement>("#topicSelector .topic-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1531,6 +1677,8 @@ function bindEvents() {
 
   document.getElementById("clearChatBtn")?.addEventListener("click", () => {
     state.chatHistory = [];
+    state.activeTurnIndex = 0;
+    state.chatViewMode = "single";
     renderChatThread();
   });
 
@@ -1616,12 +1764,120 @@ function applyMcpToolPayload(sc: Record<string, unknown> | undefined) {
   }
   if (typeof sc.question === "string" && sc.question.trim()) {
     switchView("topics");
+    openAiDrawer();
     (document.getElementById("customQuestionInput") as HTMLTextAreaElement).value =
       sc.question.trim();
   }
 }
 
+function initCelestialDial() {
+  const ns = "http://www.w3.org/2000/svg";
+  const cx = 180;
+  const cy = 180;
+
+  const ticksGroup = document.getElementById("dialVernierTicks");
+  if (ticksGroup && ticksGroup.childElementCount === 0) {
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < 72; i++) {
+      const rad = ((i * 5 - 90) * Math.PI) / 180;
+      const isCardinal = i % 18 === 0;
+      const isBranch = i % 6 === 0;
+      const isTerm = i % 3 === 0;
+      const rOut = 166;
+      const rIn = isCardinal ? 155 : isBranch ? 157.5 : isTerm ? 160 : 162.5;
+      const line = document.createElementNS(ns, "line");
+      line.setAttribute("x1", (cx + rIn * Math.cos(rad)).toFixed(2));
+      line.setAttribute("y1", (cy + rIn * Math.sin(rad)).toFixed(2));
+      line.setAttribute("x2", (cx + rOut * Math.cos(rad)).toFixed(2));
+      line.setAttribute("y2", (cy + rOut * Math.sin(rad)).toFixed(2));
+      line.setAttribute("stroke", isCardinal ? "#9e2a22" : "currentColor");
+      line.setAttribute(
+        "stroke-opacity",
+        isCardinal ? "0.68" : isBranch ? "0.34" : isTerm ? "0.24" : "0.14"
+      );
+      line.setAttribute(
+        "stroke-width",
+        isCardinal ? "0.9" : isBranch ? "0.7" : isTerm ? "0.6" : "0.5"
+      );
+      frag.appendChild(line);
+    }
+    ticksGroup.appendChild(frag);
+  }
+
+  const branchGroup = document.getElementById("dialBranchRing");
+  if (branchGroup && branchGroup.childElementCount === 0) {
+    const branches = ["午", "未", "申", "酉", "戌", "亥", "子", "丑", "寅", "卯", "辰", "巳"];
+    const frag = document.createDocumentFragment();
+    branches.forEach((ch, idx) => {
+      // Subtle radial palace divider between branches (+15 deg)
+      const divRad = ((idx * 30 + 15 - 90) * Math.PI) / 180;
+      const divLine = document.createElementNS(ns, "line");
+      divLine.setAttribute("x1", (cx + 132 * Math.cos(divRad)).toFixed(2));
+      divLine.setAttribute("y1", (cy + 132 * Math.sin(divRad)).toFixed(2));
+      divLine.setAttribute("x2", (cx + 154 * Math.cos(divRad)).toFixed(2));
+      divLine.setAttribute("y2", (cy + 154 * Math.sin(divRad)).toFixed(2));
+      divLine.setAttribute("stroke", "currentColor");
+      divLine.setAttribute("stroke-opacity", "0.14");
+      divLine.setAttribute("stroke-width", "0.55");
+      frag.appendChild(divLine);
+
+      // Songti serif Earthly Branch glyph
+      const rad = ((idx * 30 - 90) * Math.PI) / 180;
+      const x = cx + 143 * Math.cos(rad);
+      const y = cy + 143 * Math.sin(rad);
+      const txt = document.createElementNS(ns, "text");
+      txt.setAttribute("x", x.toFixed(2));
+      txt.setAttribute("y", y.toFixed(2));
+      txt.setAttribute("text-anchor", "middle");
+      txt.setAttribute("dominant-baseline", "central");
+      txt.setAttribute("class", "dial-glyph-branch");
+      const isAxis = ch === "午" || ch === "子";
+      txt.setAttribute("fill", isAxis ? "#9e2a22" : "currentColor");
+      txt.setAttribute("fill-opacity", isAxis ? "0.78" : "0.52");
+      txt.setAttribute("transform", `rotate(${idx * 30} ${x.toFixed(2)} ${y.toFixed(2)})`);
+      txt.textContent = ch;
+      frag.appendChild(txt);
+    });
+    branchGroup.appendChild(frag);
+  }
+
+  const stemGroup = document.getElementById("dialStemRing");
+  if (stemGroup && stemGroup.querySelectorAll(".dial-glyph-stem").length === 0) {
+    const stems = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"];
+    const frag = document.createDocumentFragment();
+    stems.forEach((ch, idx) => {
+      const deg = idx * 36;
+      const rad = ((deg - 90) * Math.PI) / 180;
+      const x = cx + 81 * Math.cos(rad);
+      const y = cy + 81 * Math.sin(rad);
+      const txt = document.createElementNS(ns, "text");
+      txt.setAttribute("x", x.toFixed(2));
+      txt.setAttribute("y", y.toFixed(2));
+      txt.setAttribute("text-anchor", "middle");
+      txt.setAttribute("dominant-baseline", "central");
+      txt.setAttribute("class", "dial-glyph-stem");
+      txt.setAttribute("fill", "currentColor");
+      txt.setAttribute("fill-opacity", "0.36");
+      txt.setAttribute("transform", `rotate(${deg} ${x.toFixed(2)} ${y.toFixed(2)})`);
+      txt.textContent = ch;
+      frag.appendChild(txt);
+    });
+    stemGroup.appendChild(frag);
+  }
+
+  // Align the alidade sighting needle to current local hour (午=12:00 at top, 子=00:00 at bottom)
+  const alidadeAnchor = document.getElementById("dialAlidadeAnchor");
+  if (alidadeAnchor) {
+    const now = new Date();
+    const hours = now.getHours() + now.getMinutes() / 60;
+    const angle = ((hours - 12) * 15 + 360) % 360;
+    alidadeAnchor.setAttribute("transform", `rotate(${angle.toFixed(1)} ${cx} ${cy})`);
+  }
+}
+
 async function boot() {
+  initCelestialDial();
+
   // Load saved LLM config
   const savedLlm = loadLocalJson<StoredLlmSettings>(STORAGE_LLM_KEY);
   if (savedLlm) {
