@@ -211,14 +211,10 @@ function renderMarkdown(md: string): string {
 }
 
 function hasConfiguredLlm(): boolean {
-  if (state.llmSettings.mode === "invite" && state.llmSettings.inviteCode.trim().length > 0) {
+  if (state.llmSettings.apiKey.trim().length > 5) {
     return true;
   }
-  if (state.llmSettings.mode === "byok" && state.llmSettings.apiKey.trim().length > 5) {
-    return true;
-  }
-  // Fallback if the inactive tab actually has valid credentials
-  if (state.llmSettings.apiKey.trim().length > 5 || state.llmSettings.inviteCode.trim().length > 0) {
+  if (state.hasServerInviteMode && state.llmSettings.inviteCode.trim().length > 0) {
     return true;
   }
   return false;
@@ -572,14 +568,18 @@ function renderLlmStatusUI() {
 
   mcpBtn.classList.toggle("hidden", !(state.inMcpHost && state.canMessage));
 
-  if (state.llmSettings.mode === "byok" && state.llmSettings.apiKey.trim().length > 5) {
+  if (state.llmSettings.apiKey.trim().length > 5) {
     dot.classList.add("ready");
     txt.textContent = `自有模型已就绪 (${state.llmSettings.provider})`;
-    hint.textContent = `当前使用你本地配置的 ${state.llmSettings.model || state.llmSettings.provider} 模型直连推演`;
-  } else if (state.llmSettings.inviteCode.trim().length > 0) {
+    hint.textContent = `当前使用 ${state.llmSettings.model || state.llmSettings.provider} 本地密钥直连推演`;
+  } else if (state.hasServerInviteMode && state.llmSettings.inviteCode.trim().length > 0) {
     dot.classList.add("ready");
     txt.textContent = "亲友免Key专线已就绪";
     hint.textContent = "当前使用亲友免 Key 体验码调用云端模型";
+  } else if (!state.hasServerInviteMode && state.llmSettings.inviteCode.trim().length > 0) {
+    dot.classList.remove("ready");
+    txt.textContent = "请配置 API Key";
+    hint.textContent = "云端未开启亲友体验码：点击右侧按钮配置自有 API Key（支持 Gemini / DeepSeek）";
   } else if (state.inMcpHost && state.canMessage) {
     dot.classList.add("ready");
     txt.textContent = "MCP 宿主已联动";
@@ -587,7 +587,9 @@ function renderLlmStatusUI() {
   } else {
     dot.classList.remove("ready");
     txt.textContent = "配置亲友码 / API Key";
-    hint.textContent = "尚未配置模型密钥：点击右侧按钮时将引导输入亲友码或自填 API Key";
+    hint.textContent = state.hasServerInviteMode
+      ? "尚未配置：点击发起推演时将引导输入亲友码或自填 API Key"
+      : "尚未配置模型密钥：点击发起推演时将引导填入自有 API Key（支持免费 Gemini）";
   }
 }
 
@@ -1173,7 +1175,12 @@ function renderChatThread() {
   thread.innerHTML = state.chatHistory
     .map((item) => {
       if (item.role === "user") {
-        return `<div class="chat-msg user">${escapeHtml(item.content)}</div>`;
+        return `
+          <div class="chat-msg user">
+            <span class="chat-role-mark">问</span>
+            <div class="chat-user-text">${escapeHtml(item.content)}</div>
+          </div>
+        `;
       }
       const wikiHtml =
         item.wikiNav && item.wikiNav.docs.length > 0
@@ -1205,15 +1212,26 @@ function renderChatThread() {
             </details>
           `
           : "";
+      const errorActionHtml = item.isError
+        ? `<div class="chat-error-action"><button type="button" class="btn-subtle btn-sm js-open-llm-modal">立即配置 API Key / 体验码</button></div>`
+        : "";
       return `
-        <div class="chat-msg assistant" ${item.isError ? 'style="border-color:var(--crimson)"' : ""}>
-          ${item.meta ? `<div class="msg-meta">${escapeHtml(item.meta)}</div>` : ""}
+        <div class="chat-msg assistant ${item.isError ? "is-error" : ""}">
+          <div class="msg-head">
+            <span class="chat-role-mark ${item.isError ? "is-error" : "is-answer"}">${item.isError ? "注" : "答"}</span>
+            ${item.meta ? `<span class="msg-meta">${escapeHtml(item.meta)}</span>` : ""}
+          </div>
           <div class="msg-body">${renderMarkdown(item.content)}</div>
+          ${errorActionHtml}
           ${wikiHtml}
         </div>
       `;
     })
     .join("");
+
+  thread.querySelectorAll<HTMLButtonElement>(".js-open-llm-modal").forEach((btn) => {
+    btn.addEventListener("click", () => openLlmModal());
+  });
 
   thread.scrollTop = thread.scrollHeight;
 }
@@ -1237,6 +1255,20 @@ async function submitCustomQuestion() {
   const askBtn = document.getElementById("askAiSubmitBtn") as HTMLButtonElement;
   askBtn.disabled = true;
   askBtn.textContent = "推演中…";
+
+  // Remove any trailing failed error turn (and its paired user prompt) so retries never stack duplicate errors
+  while (
+    state.chatHistory.length > 0 &&
+    state.chatHistory[state.chatHistory.length - 1].isError
+  ) {
+    state.chatHistory.pop();
+    if (
+      state.chatHistory.length > 0 &&
+      state.chatHistory[state.chatHistory.length - 1].role === "user"
+    ) {
+      state.chatHistory.pop();
+    }
+  }
 
   const priorHistory = state.chatHistory
     .filter((m) => !m.isError)
@@ -1275,10 +1307,13 @@ async function submitCustomQuestion() {
     const msg = err instanceof Error ? err.message : "调用失败";
     state.chatHistory[state.chatHistory.length - 1] = {
       role: "assistant",
-      content: `**未能完成模型调用**：${msg}\n\n你可以点击右上角【配置亲友码 / API Key】核对体验码或密钥后重试。`,
+      content: `**未能完成模型调用**：${msg}\n\n请点击下方按钮核对亲友体验码或切换为自有 API Key 后重试。`,
       meta: "配置提示",
       isError: true,
     };
+    if (!inputEl.value.trim()) {
+      inputEl.value = question;
+    }
   } finally {
     state.isAsking = false;
     askBtn.disabled = false;
@@ -1327,7 +1362,8 @@ function closeLlmModal() {
 
 function syncModalInputsFromSettings() {
   const s = state.llmSettings;
-  switchModalAuthTab(s.mode);
+  const preferredMode = !state.hasServerInviteMode && s.apiKey.trim().length <= 5 ? "byok" : s.mode;
+  switchModalAuthTab(preferredMode);
   (document.getElementById("inviteCodeInput") as HTMLInputElement).value = s.inviteCode;
   (document.getElementById("providerSelect") as HTMLSelectElement).value = s.provider;
   (document.getElementById("apiKeyInput") as HTMLInputElement).value = s.apiKey;

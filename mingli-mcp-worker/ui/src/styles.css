@@ -1517,60 +1517,149 @@ body::before {
 }
 
 .quick-prompts {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  margin-bottom: 14px;
+  margin-bottom: 18px;
 }
 
 .prompt-chip {
   text-align: left;
-  padding: 6px 11px;
+  padding: 10px 14px;
   border: 1px solid var(--border-light);
+  border-left: 2px solid var(--border-strong);
   background: var(--bg-page);
   color: var(--fg-secondary);
-  font-size: 12px;
+  font-size: 12.5px;
+  line-height: 1.55;
   cursor: pointer;
+  transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
 }
 
 .prompt-chip:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--border-strong);
+  border-left-color: var(--accent);
+  color: var(--fg-primary);
+  background: var(--bg-card);
 }
 
 .chat-thread {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  margin-bottom: 14px;
-  max-height: 480px;
-  overflow-y: auto;
+  gap: 14px;
+  margin-bottom: 18px;
 }
 
 .chat-msg {
-  padding: 14px 16px;
-  border: 1px solid var(--border-light);
-  font-size: 13.5px;
-  line-height: 1.75;
+  font-size: 13.8px;
+  line-height: 1.8;
 }
 
 .chat-msg.user {
-  align-self: flex-end;
-  max-width: 85%;
-  background: var(--accent-soft);
-  border-color: rgba(158, 42, 34, 0.35);
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 16px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-left: 2px solid var(--fg-primary);
+}
+
+.chat-user-text {
+  font-family: var(--font-serif);
+  font-size: 14.5px;
+  color: var(--fg-primary);
+  line-height: 1.65;
 }
 
 .chat-msg.assistant {
-  align-self: flex-start;
   width: 100%;
+  padding: 18px 20px;
   background: var(--bg-page);
+  border: 1px solid var(--border-light);
+  border-left: 2px solid var(--jade);
+}
+
+.chat-msg.assistant.is-error {
+  background: var(--accent-soft);
+  border-color: rgba(158, 42, 34, 0.22);
+  border-left: 2px solid var(--accent);
+}
+
+.msg-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border-light);
+  flex-wrap: wrap;
+}
+
+.chat-role-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border: 1px solid var(--fg-primary);
+  font-family: var(--font-serif);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--fg-primary);
+}
+
+.chat-role-mark.is-answer {
+  border-color: var(--jade);
+  color: var(--jade);
+}
+
+.chat-role-mark.is-error {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .chat-msg .msg-meta {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--fg-muted);
-  margin-bottom: 6px;
+  letter-spacing: 0.02em;
+}
+
+.chat-msg .msg-body h4 {
+  margin: 14px 0 6px;
+  font-family: var(--font-serif);
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--fg-primary);
+}
+
+.chat-msg .msg-body h4:first-child {
+  margin-top: 0;
+}
+
+.chat-msg .msg-body p {
+  margin: 0 0 10px;
+}
+
+.chat-msg .msg-body p:last-child {
+  margin-bottom: 0;
+}
+
+.chat-msg .msg-body ul,
+.chat-msg .msg-body ol {
+  margin: 6px 0 10px;
+  padding-left: 20px;
+}
+
+.chat-msg .msg-body li {
+  margin-bottom: 5px;
+}
+
+.chat-error-action {
+  margin-top: 12px;
 }
 
 .wiki-cite-box {
@@ -1644,10 +1733,33 @@ body::before {
 .chat-input-box {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-page);
+  transition: border-color 0.16s ease;
 }
 
-textarea,
+.chat-input-box:focus-within {
+  border-color: var(--accent);
+}
+
+.chat-input-box textarea {
+  width: 100%;
+  padding: 14px 16px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg-primary);
+  font-family: var(--font);
+  font-size: 13.8px;
+  line-height: 1.7;
+  resize: vertical;
+}
+
+.chat-input-box textarea:focus {
+  outline: none;
+}
+
 .modal-card input[type="text"],
 .modal-card input[type="password"],
 .modal-card input[type="url"],
@@ -1662,7 +1774,6 @@ textarea,
   font-size: 13.5px;
 }
 
-textarea:focus,
 .modal-card input:focus,
 .modal-card select:focus {
   outline: none;
@@ -1674,6 +1785,9 @@ textarea:focus,
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border-light);
+  background: var(--bg-card);
   flex-wrap: wrap;
 }
 
@@ -2119,6 +2233,7 @@ textarea:focus,
   }
 
   .school-cards,
+  .quick-prompts,
   .do-dont-grid,
   .red-black-grid,
   .guide-grid,
