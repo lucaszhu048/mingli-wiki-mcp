@@ -8,8 +8,11 @@ import {
 import { z } from "zod";
 import { WIKI_DATA, type WikiNote } from "./generated/wiki-data";
 import { APP_HTML } from "./generated/app-html";
+import { INTAKE_HTML } from "./generated/intake-html";
 import {
   CITIES,
+  ZHONGZHOU_SIHUA,
+  getTenGod,
   type BirthInput,
   type CalendarType,
   type Gender,
@@ -32,7 +35,7 @@ import {
   type RetrievedWikiDoc,
 } from "./engine/wiki-navigator";
 
-const APP_URI = "ui://mingli/app.html";
+const INTAKE_URI = "ui://mingli/intake-card.html";
 
 const NOTE_MAP = new Map<string, WikiNote>(
   WIKI_DATA.notes.map((n) => [n.id, n])
@@ -167,46 +170,133 @@ function safeComputeReading(birth: BirthInput, school: SchoolMode): FullReadingR
   }
 }
 
-function formatReadingTextForMcp(reading: FullReadingResult, question?: string): string {
-  const p = reading.bazi.pillars;
+function formatObjectiveChartForMcp(reading: FullReadingResult, question?: string): string {
+  const cal = reading.calibration;
+  const bz = reading.bazi;
+  const p = bz.pillars;
+  const boundaryNote =
+    cal.boundaryHint === "head"
+      ? " · 落入时头15分钟交界区（中州派可兼参地盘）"
+      : cal.boundaryHint === "tail"
+      ? " · 落入时尾15分钟交界区（中州派可兼参人盘）"
+      : "";
+
   const lines: string[] = [
-    `# 个人命运决策报告（${reading.persona.archetype}）`,
-    `• 校准时间：${reading.calibration.trueSolarYmdHm}（${reading.calibration.city}${reading.calibration.dstDeducted ? " · 已自动扣除夏令时1小时" : ""}）`,
-    `• 子平八字：${p.year.gan}${p.year.zhi}年 ${p.month.gan}${p.month.zhi}月 ${p.day.gan}${p.day.zhi}日 ${p.time ? `${p.time.gan}${p.time.zhi}时` : "（时辰未知·三柱模式）"} | 格局：${reading.bazi.patternName}（${reading.bazi.strengthLevel}）| 喜用五行：${reading.bazi.favorableElements.join("、")}`,
+    `# 客观命盘精算数据（零幻觉确定性计算）`,
+    `## 一、时空校准`,
+    `• 出生地：${cal.city}（经度 ${cal.longitude >= 0 ? `${cal.longitude.toFixed(2)}°E` : `${Math.abs(cal.longitude).toFixed(2)}°W`}）`,
+    `• 真太阳时：${cal.trueSolarYmdHm}（总校正 ${cal.offsetMinutes >= 0 ? "+" : ""}${cal.offsetMinutes} 分钟${cal.dstDeducted ? "，已自动扣除历史夏令时 1 小时" : ""}${boundaryNote}）`,
+    `• 推演体系：${
+      reading.effectiveSchool === "combined"
+        ? "双轨合参（子平八字 × 中州派紫微）"
+        : reading.effectiveSchool === "ziwei"
+        ? "纯中州派紫微斗数"
+        : "纯子平八字"
+    }${reading.downgradeNotice ? `（注：时辰未知，自动启用三柱八字模式）` : ""}`,
   ];
-  if (reading.ziwei) {
-    const mingP = reading.ziwei.palaces[reading.ziwei.mingIndex];
-    const eff = mingP.majorStars.length > 0 ? mingP.majorStars : mingP.borrowedMajorStars;
+
+  if (reading.effectiveSchool !== "ziwei") {
+    const yearGan = reading.today.yearGanZhi[0];
+    const yearTenGod = getTenGod(bz.dayMaster, yearGan);
     lines.push(
-      `• 中州紫微：${reading.ziwei.wuXingJuName} | 命宫坐${mingP.branch}（${eff.map((s) => `${s.name}${s.brightness}${s.sihua ? "·" + s.sihua : ""}`).join("、")}${mingP.majorStars.length === 0 ? "·借对宫" : ""}）| 格局：${reading.ziwei.patterns.join("、") || "平实稳健局"}`
+      "",
+      `## 二、子平八字原局与岁运`,
+      `• 年柱：${p.year.gan}${p.year.zhi}（十神：${p.year.tenGod}｜藏干：${p.year.hidden.join("、")}｜纳音：${p.year.nayin}）`,
+      `• 月柱：${p.month.gan}${p.month.zhi}（十神：${p.month.tenGod}｜藏干：${p.month.hidden.join("、")}｜纳音：${p.month.nayin}）`,
+      `• 日柱：${p.day.gan}${p.day.zhi}（日元：${bz.dayMaster}${bz.dayElement}·${bz.dayPolarity}｜藏干：${p.day.hidden.join("、")}｜纳音：${p.day.nayin}）`,
+      p.time
+        ? `• 时柱：${p.time.gan}${p.time.zhi}（十神：${p.time.tenGod}｜藏干：${p.time.hidden.join("、")}｜纳音：${p.time.nayin}）`
+        : `• 时柱：时辰未知（三柱模式）`,
+      `• 格局与旺衰：月令【${bz.patternName}】｜${bz.strengthLevel}｜空亡：${bz.kongWang.join("")}`,
+      `• 扶抑喜用参考：喜【${bz.favorableElements.join("、")}】｜忌【${bz.avoidElements.join("、")}】`,
+      `• 命带神煞：${bz.shensha.join("、") || "无特殊神煞"}`,
+      `• 大运序列（${bz.daYunStartAge}岁起运）：${bz.daYunList
+        .map((d) => `${d.ganZhi}(${d.startAge}-${d.endAge}岁/${d.startYear}-${d.endYear})`)
+        .join(" → ")}`,
+      `• 当前大运：${
+        bz.currentDaYun
+          ? `${bz.currentDaYun.ganZhi}（${bz.currentDaYun.startAge}–${bz.currentDaYun.endAge}岁，${bz.currentDaYun.startYear}–${bz.currentDaYun.endYear}年，大运透${getTenGod(bz.dayMaster, bz.currentDaYun.ganZhi[0])}）`
+          : "未上大运"
+      }`,
+      `• 今年流年：${reading.today.yearGanZhi}年（流年透${yearTenGod}）`
     );
   }
+
+  if (reading.effectiveSchool !== "bazi" && reading.ziwei) {
+    const zw = reading.ziwei;
+    const boardLabel = zw.boardType === "di" ? "地盘" : zw.boardType === "ren" ? "人盘" : "天盘";
+    const yearGan = reading.today.yearGanZhi[0];
+    const yearZhi = reading.today.yearGanZhi[1];
+    const lnSihua = ZHONGZHOU_SIHUA[yearGan];
+    const lnPal = zw.palaces.find((x) => x.branch === yearZhi);
+
+    lines.push(
+      "",
+      `## 三、王亭之中州派紫微十二宫`,
+      `• 基本盘面：${zw.wuXingJuName}｜${boardLabel}｜命宫坐${zw.mingBranch}｜身宫坐${zw.shenBranch}｜三方四正格局：${zw.patterns.join("、") || "平实稳健局"}`,
+      `• 生年中州四化：${zw.yearSihua.lu}化禄、${zw.yearSihua.quan}化权、${zw.yearSihua.ke}化科、${zw.yearSihua.ji}化忌`,
+      `• 今年（${reading.today.yearGanZhi}年）流年太岁入【${yearZhi}宫（原局${lnPal?.palaceName ?? ""}）】，流年四化：${lnSihua.lu}禄、${lnSihua.quan}权、${lnSihua.ke}科、${lnSihua.ji}忌`,
+      ...zw.palaces.map((pal) => {
+        const isEmpty = pal.majorStars.length === 0;
+        const effMaj = isEmpty ? pal.borrowedMajorStars : pal.majorStars;
+        const majStr =
+          effMaj.map((s) => `${s.name}(${s.brightness}${s.sihua ? "·" + s.sihua : ""})`).join("、") +
+          (isEmpty ? " [空宫借对宫]" : "");
+        const auxAll = isEmpty
+          ? [...pal.auxStars, ...pal.borrowedAuxStars.map((x) => `${x}(借)`)]
+          : pal.auxStars;
+        const shaAll = isEmpty
+          ? [...pal.shaStars, ...pal.borrowedShaStars.map((x) => `${x}(借)`)]
+          : pal.shaStars;
+        return `  - ${pal.palaceName}${pal.isBodyPalace ? "·身" : ""}[${pal.stem}${pal.branch}｜${pal.daXianRange[0]}-${pal.daXianRange[1]}岁]：主星 ${majStr || "无"}${
+          auxAll.length ? `｜辅佐：${auxAll.join("、")}` : ""
+        }${shaAll.length ? `｜煞曜：${shaAll.join("、")}` : ""}`;
+      })
+    );
+  }
+
   lines.push(
     "",
-    `## 今日专属运势（${reading.today.dateYmd} ${reading.today.weekday} · ${reading.today.dayGanZhi}日）`,
-    `• 综合能量：${reading.today.score} 分【${reading.today.level}】`,
-    `• 核心提要：${reading.today.masterTip}`,
-    `• 今日宜：${reading.today.dos.join("、")} | 今日忌：${reading.today.donts.join("、")}`,
-    "",
-    `## 本周 7 日运势导航`,
-    `• ${reading.weekly.summary}`,
-    `• 红榜高光日：${reading.weekly.bestDays.map((d) => `${d.dateYmd}(${d.weekday} ${d.score}分)`).join("、")}`,
-    ...(reading.weekly.cautionDays.length
-      ? [`• 黑榜避坑日：${reading.weekly.cautionDays.map((d) => `${d.dateYmd}(${d.weekday} ${d.score}分)`).join("、")}`]
-      : []),
-    "",
-    `## 幕后命中的经典原典法则`,
-    ...reading.evidences.map((e, i) => `${i + 1}. 【${e.source}】${e.title}：${e.excerpt}`)
+    `## 四、近 7 日客观历法流日（${reading.today.dateYmd} 起）`,
+    ...reading.weekly.days.map(
+      (d) =>
+        `• ${d.dateYmd}（${d.weekday} · ${d.lunarStr}）：流日【${d.dayGanZhi}】（八字透${d.baziTenGod}${
+          d.baziInteractions.length ? `，${d.baziInteractions.join("、")}` : ""
+        }）${
+          d.ziweiFlow
+            ? `｜紫微流日入本命【${d.ziweiFlow.liuRiOriginalPalace}宫】，流日四化：${d.ziweiFlow.liuRiSihua.lu}禄/${d.ziweiFlow.liuRiSihua.ji}忌`
+            : ""
+        }`
+    )
   );
+
+  // Core classical anchor excerpts (Tiaohou + Ditiansui)
+  const th = WIKI_DATA.tiaohou[bz.dayMaster]?.[bz.monthBranch];
+  const dts = WIKI_DATA.ditiansuiStems[bz.dayMaster];
+  if (reading.effectiveSchool !== "ziwei" && (th || dts)) {
+    lines.push("", `## 五、基石原典直查`);
+    if (th) lines.push(`• 《穷通宝鉴》（${bz.dayMaster}日主生于${bz.monthBranch}月）：${th}`);
+    if (dts) lines.push(`• 《滴天髓》（${bz.dayMaster}干原诀）：${dts.poem} —— ${dts.note}`);
+  }
+
+  lines.push("", `## 六、下一步 LLM Wiki 翻阅指引`);
   if (question) {
     const boundary = checkRandomDivinationBoundary(question);
-    lines.push("", `## 针对用户具体提问：${question}`);
+    lines.push(`• 用户具体提问：${question}`);
     if (boundary) {
-      lines.push(boundary);
+      lines.push(`• 边界提示：${boundary}`);
     } else {
-      lines.push("请结合以上零幻觉排盘结果、流日飞星数据与召回的原典法则，以现代白话直给结论并给出 3 条可执行建议。");
+      lines.push(
+        `• 请勿仅凭常识泛泛而谈：请立即调用 list_mingli_wiki_index 查看 71 篇原典目录，再调用 read_mingli_wiki_note 精读 2～4 篇最契合上述命盘格局与用户问题的完整原典（必要时顺 [[双链]] 追查），然后围绕用户问题用现代白话直给结论、核心时机与 3 条现实建议，并在末尾注明援引书目卷页。`
+      );
     }
+  } else {
+    lines.push(
+      `• 用户尚未指定具体问题：请先调用 list_mingli_wiki_index / read_mingli_wiki_note 查阅 1～2 篇命盘核心格局原典，用简明现代语言与用户核对性格/当前岁运大势，并引导用户提出具体想咨询的问题（如事业跳槽、财运避坑、感情正缘、择日决策）。`
+    );
   }
+  lines.push(`• *(如需查看完整可视化回字命盘与七日节律网页版，可访问 https://lucas.9804086.xyz )*`);
+
   return lines.join("\n");
 }
 
@@ -293,28 +383,40 @@ const READ_ONLY_ANNOTATIONS = {
   openWorldHint: false,
 } as const;
 
-function createMingliMcpServer(env: WorkerEnv): McpServer {
-  const server = new McpServer({
-    name: "mingli-destiny-advisor",
-    version: "2.0.0",
-  });
+const MCP_SERVER_INSTRUCTIONS = `你已接入【知机 · 零幻觉命理排盘引擎 × 71 篇 LLM Wiki 经典知识库】（涵盖《三命通会》《渊海子平》《滴天髓》《穷通宝鉴》与香港王亭之《中州派紫微斗数》，含 773 条词条双链）。
 
-  // 1. Self-contained Personal Destiny Advisor UI Resource
+标准推演工作流：
+1. 若用户提出算命/运势/命理决策咨询，但尚未提供生辰信息（出生时间、性别、出生城市），可调用 open_birth_input 展示极简宣纸生辰录入卡，并用简短文字引导用户告知：① 出生时间（公历或农历年月日时分，未知时辰亦可）② 性别 ③ 出生城市 ④ 最想咨询的具体问题。
+2. 一旦拿到用户生辰，不要再调用 open_birth_input，严禁自行心算排盘——直接调用 cast_natal_chart 获取纯客观的零幻觉命盘与流日数据（纯文本输出，无多余 UI）。
+3. 拿到命盘后，结合用户的特定问题调用 list_mingli_wiki_index 浏览 71 篇典籍目录，再调用 read_mingli_wiki_note 精读 2～4 篇核心原典正文（必要时顺 outLinks/inLinks [[双链]] 多跳查阅），最后用现代白话直给结论、核心时机、3 条可执行建议，并注明实际援引的典籍卷页。`;
+
+function createMingliMcpServer(_env: WorkerEnv): McpServer {
+  const server = new McpServer(
+    {
+      name: "mingli-destiny-advisor",
+      version: "2.1.0",
+    },
+    {
+      instructions: MCP_SERVER_INSTRUCTIONS,
+    }
+  );
+
+  // 1. Lightweight Xuan-Paper Birth Intake Card UI Resource (~35 KB, zero 100vh)
   registerAppResource(
     server,
-    "知机 · 个人命运决策顾问",
-    APP_URI,
+    "知机 · 生辰命帖录入卡",
+    INTAKE_URI,
     {
       description:
-        "基于子平八字四大经典与王亭之中州派紫微斗数的个人专属每日运势、本周红黑榜与一事一断决策顾问",
+        "宣纸乌丝栏风格的极简生辰录入与提问引导卡（出生时间、性别、391城出生地、想问何事），提交后将结构化生辰发回对话由 AI 排盘并查阅 LLM Wiki。",
       mimeType: RESOURCE_MIME_TYPE,
     },
     async () => ({
       contents: [
         {
-          uri: APP_URI,
+          uri: INTAKE_URI,
           mimeType: RESOURCE_MIME_TYPE,
-          text: APP_HTML,
+          text: INTAKE_HTML,
           _meta: {
             ui: {
               prefersBorder: false,
@@ -329,118 +431,77 @@ function createMingliMcpServer(env: WorkerEnv): McpServer {
     })
   );
 
-  // 2. Main Interactive Entrypoint Tool (all fields optional so `{}` launch from sidebar works)
+  // 2. Minimal Birth Intake Card Tool (ONLY tool with UI; called when birth info is missing)
   registerAppTool(
     server,
-    "open_destiny_advisor",
+    "open_birth_input",
     {
-      title: "打开个人命运决策顾问",
+      title: "打开极简生辰录入卡",
       description:
-        "打开个人命运决策顾问面板（支持输入出生信息免 Key 即看今日专属运势、本周 7 日节奏红黑榜、事业财运婚恋择日一事一断，可选子平八字 / 中州派紫微 / 双轨合参）。",
+        "仅当用户想算命/看运势但尚未提供生辰信息（或希望通过表单填写/修改出生时间、性别、出生地与具体问题）时调用。展示轻量化宣纸生辰命帖卡片；若用户已在对话中给出了完整生辰，请直接调用 cast_natal_chart 而不要调用本工具。",
       inputSchema: {
-        year: z.number().int().min(1900).max(2099).optional().describe("出生年份，如 1995"),
-        month: z.number().int().min(1).max(12).optional().describe("出生月份 1-12"),
-        day: z.number().int().min(1).max(31).optional().describe("出生日 1-31"),
-        calendar: z.enum(["solar", "lunar"]).optional().describe("历法：solar(公历，默认) 或 lunar(农历)"),
-        isLeapMonth: z.boolean().optional().describe("农历是否为闰月"),
-        hour: z.number().int().min(0).max(23).optional().describe("出生小时 0-23（未知可省略）"),
-        minute: z.number().int().min(0).max(59).optional().describe("出生分钟 0-59"),
-        gender: z.enum(["male", "female"]).optional().describe("性别：male(男) 或 female(女)"),
-        city: z.string().optional().describe("出生城市（支持全国360+地级市、港澳台及24海外城市，如 深圳、洛阳、香港、台北、纽约）"),
-        longitude: z.number().min(-180).max(180).optional().describe("可选：自定义出生地经度（东经正/西经负）"),
-        tzOffset: z.number().min(-12).max(14).optional().describe("可选：自定义出生地标准时区（如北京时间 8，纽约 -5）"),
-        school: z
-          .enum(["combined", "bazi", "ziwei"])
-          .optional()
-          .describe("流派：combined(双轨合参，默认) / bazi(纯子平八字) / ziwei(纯中州派紫微)"),
-        tab: z
-          .enum(["fortune", "topics", "profile"])
-          .optional()
-          .describe("默认展示标签页：fortune(今日与本周运势) / topics(一事一断) / profile(本命画像)"),
+        year: z.number().int().min(1900).max(2099).optional().describe("可选预填：出生年份"),
+        month: z.number().int().min(1).max(12).optional().describe("可选预填：出生月份"),
+        day: z.number().int().min(1).max(31).optional().describe("可选预填：出生日"),
+        calendar: z.enum(["solar", "lunar"]).optional().describe("可选预填：solar(公历) 或 lunar(农历)"),
+        hour: z.number().int().min(0).max(23).optional().describe("可选预填：出生小时"),
+        minute: z.number().int().min(0).max(59).optional().describe("可选预填：出生分钟"),
+        gender: z.enum(["male", "female"]).optional().describe("可选预填：性别"),
+        city: z.string().optional().describe("可选预填：出生城市"),
+        school: z.enum(["combined", "bazi", "ziwei"]).optional().describe("可选预填：分析体系"),
+        question: z.string().optional().describe("可选预填：用户想咨询的具体问题"),
       },
       annotations: READ_ONLY_ANNOTATIONS,
       _meta: {
-        ui: { resourceUri: APP_URI },
+        ui: { resourceUri: INTAKE_URI },
         "com.google.antigravity/ui": {
-          entrypoints: [
-            { type: "aux_pane", title: "知机 · 命运顾问" },
-            { type: "global", title: "知机 · 命运顾问" },
-          ],
+          entrypoints: [{ type: "aux_pane", title: "知机 · 生辰录入" }],
         },
       },
     },
-    async (args) => {
-      const school = normalizeSchool(args.school);
-      if (args.year && args.month && args.day) {
-        const birth = parseBirthInput({
-          calendar: args.calendar ?? "solar",
-          year: args.year,
-          month: args.month,
-          day: args.day,
-          isLeapMonth: args.isLeapMonth ?? false,
-          hour: args.hour ?? null,
-          minute: args.minute ?? 0,
-          gender: args.gender ?? "male",
-          city: args.city,
-          longitude: args.longitude,
-          tzOffset: args.tzOffset,
-        });
-        const reading = safeComputeReading(birth, school);
-        return {
-          content: [{ type: "text", text: formatReadingTextForMcp(reading) }],
-          structuredContent: {
-            view: args.tab ?? "fortune",
-            birth,
-            school,
-            reading,
-          },
-        };
-      }
-
-      return {
-        content: [
-          {
-            type: "text",
-            text: "已打开【知机 · 个人命运决策顾问】。在面板中填入出生日期与出生地即可立即查看今日运势、本周红黑榜与五大决策锦囊。",
-          },
-        ],
-        structuredContent: {
-          view: args.tab ?? "fortune",
+    async (args) => ({
+      content: [
+        {
+          type: "text",
+          text:
+            "已展示【知机 · 生辰命帖】极简录入卡。也可以直接在对话框里告诉我你的：\n" +
+            "1. 出生时间（公历或农历年月日、几点几分；不知具体时辰也可）\n" +
+            "2. 性别（男 / 女）\n" +
+            "3. 出生城市（用于真太阳时与历史夏令时校准）\n" +
+            "4. 你当前最想咨询的具体问题（例如：事业换工作、财运避坑、感情正缘或近期择日）",
         },
-      };
-    }
+      ],
+      structuredContent: args,
+    })
   );
 
-  // 3. Full Personal Destiny & Question Analysis Tool for AI Host Conversations
-  registerAppTool(
-    server,
-    "analyze_personal_destiny",
+  // 3. Pure-Data Deterministic Natal & Transit Chart Calculator (ZERO UI!)
+  server.registerTool(
+    "cast_natal_chart",
     {
-      title: "精算个人命盘、今日本周运势与一事一断",
+      title: "零幻觉精算生辰命盘（纯数据）",
       description:
-        "根据用户出生年月日时、性别与出生地，自动完成真太阳时/夏令时校准、子平八字排盘、王亭之中州派紫微斗数十二宫排盘、今日与未来7日流日运势计算，并召回《穷通宝鉴》《滴天髓》《三命通会》《中州派讲义》原典依据，用于精准回答用户的运势或具体决策问题。",
+        "根据用户出生时间、性别与出生地，执行真太阳时与历史夏令时校准，输出纯粹客观的四柱八字（含藏干/十神/格局/强弱/喜忌/神煞/完整大运/流年）、王亭之中州派紫微十二宫（含独门四化/借星安宫/大限/流年太岁宫）与近 7 日干支飞星，以及《穷通宝鉴》调候与《滴天髓》十干原诀。纯数据返回（不弹 UI），供模型结合 list_mingli_wiki_index / read_mingli_wiki_note 深度推演用户特定问题。",
       inputSchema: {
         year: z.number().int().min(1900).max(2099).describe("出生年份，如 1995"),
         month: z.number().int().min(1).max(12).describe("出生月份 1-12"),
         day: z.number().int().min(1).max(31).describe("出生日 1-31"),
         calendar: z.enum(["solar", "lunar"]).optional().describe("solar(公历，默认) 或 lunar(农历)"),
         isLeapMonth: z.boolean().optional().describe("农历是否闰月"),
-        hour: z.number().int().min(0).max(23).optional().describe("出生小时 0-23（如不知具体时辰可不传，自动切换三柱八字模式）"),
+        hour: z.number().int().min(0).max(23).optional().describe("出生小时 0-23（如不知时辰可省略，自动切换三柱模式）"),
         minute: z.number().int().min(0).max(59).optional().describe("出生分钟 0-59"),
         gender: z.enum(["male", "female"]).describe("性别：male(男) 或 female(女)"),
-        city: z.string().optional().describe("出生城市（支持全国360+地级市、港澳台及海外城市，如 北京、深圳、洛阳、香港、台北、纽约）"),
+        city: z.string().optional().describe("出生城市（支持全国360+地级市、港澳台及24海外城市，如 深圳、洛阳、香港、台北、纽约）"),
         longitude: z.number().min(-180).max(180).optional().describe("可选：自定义出生地经度（东经正/西经负）"),
         tzOffset: z.number().min(-12).max(14).optional().describe("可选：自定义出生地标准时区（默认 8）"),
+        boardType: z.enum(["tian", "di", "ren"]).optional().describe("可选：中州派紫微天盘(默认)/地盘/人盘"),
         school: z
           .enum(["combined", "bazi", "ziwei"])
           .optional()
           .describe("分析流派：combined(八字×中州紫微双轨合参，默认) / bazi(纯八字) / ziwei(纯中州紫微)"),
-        question: z.string().optional().describe("用户想咨询的具体问题（如：最近适合跳槽吗？今年财运注意什么？）"),
+        question: z.string().optional().describe("用户想咨询的具体问题（用于边界校验与后续翻阅提示）"),
       },
       annotations: READ_ONLY_ANNOTATIONS,
-      _meta: {
-        ui: { resourceUri: APP_URI },
-      },
     },
     async (args) => {
       const school = normalizeSchool(args.school);
@@ -456,118 +517,21 @@ function createMingliMcpServer(env: WorkerEnv): McpServer {
         city: args.city,
         longitude: args.longitude,
         tzOffset: args.tzOffset,
+        boardType: args.boardType,
       });
       const reading = safeComputeReading(birth, school);
       return {
         content: [
           {
             type: "text",
-            text: formatReadingTextForMcp(reading, args.question),
-          },
-        ],
-        structuredContent: {
-          view: args.question ? "topics" : "fortune",
-          birth,
-          school,
-          reading,
-          question: args.question,
-        },
-      };
-    }
-  );
-
-  // 4. Classical Knowledge Lookup Tools (kept for deep classical verification by AI hosts)
-  server.registerTool(
-    "lookup_tiaohou",
-    {
-      title: "查询穷通宝鉴调候用神与滴天髓原诀",
-      description:
-        "查询《穷通宝鉴》十天干×十二月令（120组）调候首选用神，并附《滴天髓》对应天干体象原诀。",
-      inputSchema: {
-        stem: z.enum(["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"]).describe("日主天干"),
-        month: z
-          .enum(["寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥", "子", "丑"])
-          .describe("出生月令地支"),
-      },
-      annotations: READ_ONLY_ANNOTATIONS,
-    },
-    async ({ stem, month }) => {
-      const advice = WIKI_DATA.tiaohou[stem]?.[month] ?? "未查到该月调候记录";
-      const dts = WIKI_DATA.ditiansuiStems[stem];
-      return {
-        content: [
-          {
-            type: "text",
-            text:
-              `【${stem}日主 · 生于${month}月】\n` +
-              `• 《穷通宝鉴》调候用神：${advice}\n` +
-              (dts ? `• 《滴天髓》${stem}干原诀：${dts.poem}\n• 体象要点：${dts.note}` : ""),
+            text: formatObjectiveChartForMcp(reading, args.question),
           },
         ],
       };
     }
   );
 
-  server.registerTool(
-    "lookup_ziwei_sihua",
-    {
-      title: "查询中州派十干四化与十四正曜",
-      description:
-        "查询王亭之《中州派紫微斗数》十干四化（含戊/庚/壬干中州独门化科）及十四正曜庙陷喜忌。",
-      inputSchema: {
-        stem: z.enum(["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"]).describe("天干"),
-        star: z.string().optional().describe("可选：查询指定正曜（如 紫微、天机、武曲、破军）"),
-      },
-      annotations: READ_ONLY_ANNOTATIONS,
-    },
-    async ({ stem, star }) => {
-      const entry = WIKI_DATA.zhongzhouSihua.find((x) => x.stem === stem)!;
-      const starEntry = star
-        ? WIKI_DATA.ziweiStars.find((s) => s.name === star.trim())
-        : undefined;
-      const lines = [
-        `【${stem}干 · 中州派四化】口诀：${entry.verse}`,
-        `• 化禄：${entry.lu} | 化权：${entry.quan} | 化科：${entry.ke} | 化忌：${entry.ji}`,
-        `• 备注：${entry.note}`,
-      ];
-      if (starEntry) {
-        lines.push(
-          `\n【正曜：${starEntry.name}（${starEntry.group}·${starEntry.element}）】`,
-          `• 化气：${starEntry.nature} | 庙(${starEntry.miao}) / 陷(${starEntry.xian})`,
-          `• 最喜：${starEntry.like} | 最忌：${starEntry.avoid}`
-        );
-      }
-      return { content: [{ type: "text", text: lines.join("\n") }] };
-    }
-  );
-
-  server.registerTool(
-    "search_mingli_wiki",
-    {
-      title: "检索幕后命理典籍知识库",
-      description:
-        "按关键词检索 71 篇传统命理 Wiki 典籍词条（《三命通会》《渊海子平》《滴天髓》《穷通宝鉴》《中州派紫微斗数》）。",
-      inputSchema: {
-        query: z.string().describe("检索关键词，如：伤官见官、弃命从格、借星安宫、中州派四化"),
-        limit: z.number().int().min(1).max(12).optional(),
-      },
-      annotations: READ_ONLY_ANNOTATIONS,
-    },
-    async ({ query, limit }) => {
-      const hits = searchNotes(query, limit ?? 5);
-      const text =
-        hits.length > 0
-          ? hits
-              .map(
-                (n, i) =>
-                  `${i + 1}. 《${n.title}》（id: ${n.id} | ${n.book} ${n.pages}）：${n.summary}\n${n.body.slice(0, 600)}\n关联双链：${n.outLinks.slice(0, 6).join("、") || "无"}`
-              )
-              .join("\n\n---\n\n")
-          : `未检索到与“${query}”直接匹配的典籍词条。`;
-      return { content: [{ type: "text", text }] };
-    }
-  );
-
+  // 4. LLM Wiki Navigation Tools (Index + Full Read with [[WikiLinks]] + Keyword Search + Classic Tables)
   server.registerTool(
     "list_mingli_wiki_index",
     {
@@ -648,76 +612,95 @@ function createMingliMcpServer(env: WorkerEnv): McpServer {
     }
   );
 
-  // 5. App-only tools (called seamlessly by the MCP App UI via callServerTool)
-  registerAppTool(
-    server,
-    "app_get_meta",
+  server.registerTool(
+    "search_mingli_wiki",
     {
-      title: "Get advisor metadata",
-      description: "Internal app-only metadata endpoint.",
-      inputSchema: {},
-      _meta: { ui: { visibility: ["app"] } },
-    },
-    async () => ({
-      content: [{ type: "text", text: "ok" }],
-      structuredContent: buildMetaPayload(env),
-    })
-  );
-
-  registerAppTool(
-    server,
-    "app_compute_reading",
-    {
-      title: "Compute deterministic personal reading",
-      description: "Internal app-only chart and daily/weekly fortune calculator.",
+      title: "关键词检索命理 LLM Wiki 典籍",
+      description:
+        "按关键词快速检索 71 篇传统命理 Wiki 典籍词条（《三命通会》《渊海子平》《滴天髓》《穷通宝鉴》《中州派紫微斗数》），返回匹配词条 ID、摘要、节选与双链，便于再调用 read_mingli_wiki_note 精读全文。",
       inputSchema: {
-        birth: z.record(z.string(), z.unknown()),
-        school: z.string().optional(),
+        query: z.string().describe("检索关键词，如：伤官见官、弃命从格、借星安宫、中州派四化"),
+        limit: z.number().int().min(1).max(12).optional(),
       },
-      _meta: { ui: { visibility: ["app"] } },
+      annotations: READ_ONLY_ANNOTATIONS,
     },
-    async ({ birth, school }) => {
-      const validBirth = parseBirthInput(birth);
-      const validSchool = normalizeSchool(school);
-      const reading = safeComputeReading(validBirth, validSchool);
-      return {
-        content: [{ type: "text", text: reading.persona.archetype }],
-        structuredContent: { ok: true, reading },
-      };
+    async ({ query, limit }) => {
+      const hits = searchNotes(query, limit ?? 5);
+      const text =
+        hits.length > 0
+          ? hits
+              .map(
+                (n, i) =>
+                  `${i + 1}. 《${n.title}》（id: ${n.id} | ${n.book} ${n.pages}）：${n.summary}\n${n.body.slice(0, 600)}\n关联双链：${n.outLinks.slice(0, 6).join("、") || "无"}`
+              )
+              .join("\n\n---\n\n")
+          : `未检索到与“${query}”直接匹配的典籍词条。`;
+      return { content: [{ type: "text", text }] };
     }
   );
 
-  registerAppTool(
-    server,
-    "app_ask_llm",
+  server.registerTool(
+    "lookup_classic_tables",
     {
-      title: "Ask BYOK or Invite-Code LLM",
-      description: "Internal app-only deep consultation gateway.",
+      title: "速查穷通调候、滴天髓十干与中州四化/正曜表",
+      description:
+        "单点精准速查：①《穷通宝鉴》十干×十二月令调候首选用神 +《滴天髓》十干体象原诀；② 王亭之《中州派紫微斗数》十干独门四化与十四正曜庙陷喜忌。",
       inputSchema: {
-        birth: z.record(z.string(), z.unknown()),
-        school: z.string().optional(),
-        question: z.string(),
-        history: z
-          .array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() }))
-          .optional(),
-        llm: z.record(z.string(), z.unknown()).optional(),
+        stem: z
+          .enum(["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"])
+          .optional()
+          .describe("可选：天干（用于查穷通调候、滴天髓原诀或中州十干四化）"),
+        month: z
+          .enum(["寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥", "子", "丑"])
+          .optional()
+          .describe("可选：月令地支（配 stem 查《穷通宝鉴》120 组调候）"),
+        star: z
+          .string()
+          .optional()
+          .describe("可选：紫微十四正曜名（如 紫微、天机、武曲、破军、贪狼）"),
       },
-      _meta: { ui: { visibility: ["app"] } },
+      annotations: READ_ONLY_ANNOTATIONS,
     },
-    async ({ birth, school, question, history, llm }) => {
-      const validBirth = parseBirthInput(birth);
-      const validSchool = normalizeSchool(school);
-      const res = await handleAskQuestion(
-        validBirth,
-        validSchool,
-        question,
-        history ?? [],
-        llm as LlmConfigInput | undefined,
-        env
-      );
+    async ({ stem, month, star }) => {
+      const blocks: string[] = [];
+      if (stem && month) {
+        const advice = WIKI_DATA.tiaohou[stem]?.[month] ?? "未查到该月调候记录";
+        blocks.push(`【《穷通宝鉴》${stem}日主 · 生于${month}月调候】\n${advice}`);
+      }
+      if (stem) {
+        const dts = WIKI_DATA.ditiansuiStems[stem];
+        if (dts) {
+          blocks.push(`【《滴天髓》${stem}干原诀】\n${dts.poem}\n• 体象要点：${dts.note}`);
+        }
+        const sh = WIKI_DATA.zhongzhouSihua.find((x) => x.stem === stem);
+        if (sh) {
+          blocks.push(
+            `【王亭之中州派 · ${stem}干四化】口诀：${sh.verse}\n` +
+              `• 化禄：${sh.lu}｜化权：${sh.quan}｜化科：${sh.ke}｜化忌：${sh.ji}\n` +
+              `• 备注：${sh.note}`
+          );
+        }
+      }
+      if (star) {
+        const st = WIKI_DATA.ziweiStars.find((s) => s.name === star.trim());
+        if (st) {
+          blocks.push(
+            `【紫微正曜：${st.name}（${st.group} · ${st.element}）】\n` +
+              `• 化气：${st.nature}｜庙(${st.miao}) / 陷(${st.xian})\n` +
+              `• 最喜：${st.like}｜最忌：${st.avoid}`
+          );
+        }
+      }
       return {
-        content: [{ type: "text", text: res.answer }],
-        structuredContent: { ok: true, ...res },
+        content: [
+          {
+            type: "text",
+            text:
+              blocks.length > 0
+                ? blocks.join("\n\n")
+                : "请至少传入 stem（天干）、month（月令）或 star（紫微正曜）之一进行查询。",
+          },
+        ],
       };
     }
   );

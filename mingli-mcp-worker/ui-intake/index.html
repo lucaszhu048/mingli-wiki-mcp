@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>知机 · 生辰命帖</title>
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body>
+    <div id="intakeApp" class="intake-card">
+      <header class="card-head">
+        <div class="brand-row">
+          <span class="brand-title">知机 · 生辰命帖</span>
+          <span class="brand-seal" aria-hidden="true">知机</span>
+        </div>
+        <span class="head-meta">真太阳时 · 历史夏令时自动校准</span>
+      </header>
+
+      <form id="intakeForm" class="ledger-body">
+        <!-- Row 1: Calendar & Gender -->
+        <div class="row row-2">
+          <div class="cell">
+            <span class="lbl">历法</span>
+            <div class="seg-group" id="calToggle">
+              <button type="button" class="seg active" data-cal="solar">公历</button>
+              <span class="slash">/</span>
+              <button type="button" class="seg" data-cal="lunar">农历</button>
+            </div>
+            <label id="leapWrap" class="chk-inline hidden">
+              <input type="checkbox" id="leapCheck" />
+              <span>闰月</span>
+            </label>
+          </div>
+
+          <div class="cell">
+            <span class="lbl">性别</span>
+            <div class="seg-group" id="genderToggle">
+              <button type="button" class="seg active" data-gender="male">男 · 乾造</button>
+              <span class="slash">/</span>
+              <button type="button" class="seg" data-gender="female">女 · 坤造</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 2: Birth Date & Time -->
+        <div class="row">
+          <div class="cell cell-wrap">
+            <span class="lbl">出生时间</span>
+            <div class="dt-group">
+              <select id="yearSel" aria-label="出生年份"></select>
+              <select id="monthSel" aria-label="出生月份"></select>
+              <select id="daySel" aria-label="出生日期"></select>
+              <select id="hourSel" aria-label="出生小时"></select>
+              <select id="minSel" aria-label="出生分钟"></select>
+            </div>
+            <label class="chk-inline muted-chk">
+              <input type="checkbox" id="unknownTimeCheck" />
+              <span>不知时辰（三柱）</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Row 3: Birth Location (Searchable 391 cities + custom longitude) -->
+        <div class="row">
+          <div class="cell cell-col">
+            <div class="city-top-line">
+              <span class="lbl">出生地点</span>
+              <div class="city-input-wrap">
+                <input
+                  type="text"
+                  id="citySearch"
+                  class="city-input"
+                  placeholder="搜索省市 / 港澳台 / 海外…"
+                  autocomplete="off"
+                  aria-label="出生地点"
+                />
+                <button type="button" id="cityToggleBtn" class="caret-btn" tabindex="-1" aria-label="展开城市列表">▾</button>
+              </div>
+              <span id="cityHint" class="city-hint">120.00°E · 经差 +0分</span>
+            </div>
+
+            <!-- Inline Expandable City Drawer (flows naturally so iframe never clips) -->
+            <div id="cityDrawer" class="city-drawer hidden">
+              <div id="popBar" class="pop-bar"></div>
+              <div id="browseGrid" class="browse-grid">
+                <div id="provCol" class="prov-col"></div>
+                <div id="cityCol" class="city-col"></div>
+              </div>
+              <div id="searchList" class="search-list hidden"></div>
+              <div class="drawer-foot">
+                <span class="tiny">全国 34 省区 360+ 地级市 · 港澳台 · 24 海外城市</span>
+                <button type="button" id="customGeoBtn" class="link-btn">找不到？填经度</button>
+              </div>
+            </div>
+
+            <!-- Optional Custom Longitude Inputs -->
+            <div id="customGeoBox" class="custom-geo hidden">
+              <input type="text" id="customName" placeholder="地名（选填）" />
+              <input type="number" id="customLng" step="0.01" min="-180" max="180" placeholder="经度（东经正，如 113.5）" />
+              <select id="customTz" aria-label="标准时区">
+                <option value="8" selected>UTC+8（北京/港澳台/新马）</option>
+                <option value="9">UTC+9（日韩）</option>
+                <option value="7">UTC+7（东南亚）</option>
+                <option value="10">UTC+10（澳东）</option>
+                <option value="0">UTC+0（英国）</option>
+                <option value="1">UTC+1（中欧）</option>
+                <option value="-5">UTC-5（美东/多伦多）</option>
+                <option value="-6">UTC-6（美中）</option>
+                <option value="-8">UTC-8（美西/温哥华）</option>
+              </select>
+              <button type="button" id="backToCityBtn" class="link-btn">返回选城市</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 4: Specific Question Guidance -->
+        <div class="row">
+          <div class="cell cell-col">
+            <div class="q-head">
+              <span class="lbl">想问何事</span>
+              <div class="chips" id="qChips">
+                <button type="button" class="chip">今年换工作还是稳守现职？</button>
+                <button type="button" class="chip">近期财运机会与破财雷区？</button>
+                <button type="button" class="chip">正缘特质与感情沟通建议？</button>
+                <button type="button" class="chip">未来一周重要事项择日？</button>
+              </div>
+            </div>
+            <textarea
+              id="questionInput"
+              rows="2"
+              placeholder="输入你最想咨询的具体问题（可点击上方示例，或留空由 AI 结合命盘引导）…"
+            ></textarea>
+          </div>
+        </div>
+
+        <!-- Footer: School Preference + Submit -->
+        <div class="card-foot">
+          <div class="school-row" id="schoolToggle">
+            <span class="foot-lbl">体系：</span>
+            <button type="button" class="school-pill active" data-school="combined">双轨合参</button>
+            <button type="button" class="school-pill" data-school="bazi">纯八字</button>
+            <button type="button" class="school-pill" data-school="ziwei">纯中州紫微</button>
+          </div>
+          <button type="submit" id="submitBtn" class="submit-btn">提交给 AI 结合原典推演</button>
+        </div>
+      </form>
+
+      <!-- Result / Fallback Copy Box -->
+      <div id="statusBox" class="status-box hidden"></div>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

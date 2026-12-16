@@ -1,5 +1,7 @@
 node_modules/
 dist-ui/
+dist-intake/
 .wrangler/
 .DS_Store
 src/generated/app-html.ts
+src/generated/intake-html.ts

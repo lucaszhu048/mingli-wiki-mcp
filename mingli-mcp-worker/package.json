@@ -5,7 +5,7 @@
   "type": "module",
   "description": "个人命运决策顾问（子平八字四大经典 × 中州派紫微斗数 · 今日/本周运势 · 一事一断 · BYOK & MCP App）",
   "scripts": {
-    "build:ui": "vite build && node scripts/inline-html.mjs",
+    "build:ui": "vite build && vite build --config vite.intake.config.ts && node scripts/inline-html.mjs",
     "build": "npm run build:ui",
     "dev": "npm run build:ui && wrangler dev",
     "deploy": "npm run build:ui && wrangler deploy",
