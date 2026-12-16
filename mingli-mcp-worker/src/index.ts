@@ -286,6 +286,13 @@ async function handleAskQuestion(
   };
 }
 
+const READ_ONLY_ANNOTATIONS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const;
+
 function createMingliMcpServer(env: WorkerEnv): McpServer {
   const server = new McpServer({
     name: "mingli-destiny-advisor",
@@ -339,7 +346,9 @@ function createMingliMcpServer(env: WorkerEnv): McpServer {
         hour: z.number().int().min(0).max(23).optional().describe("出生小时 0-23（未知可省略）"),
         minute: z.number().int().min(0).max(59).optional().describe("出生分钟 0-59"),
         gender: z.enum(["male", "female"]).optional().describe("性别：male(男) 或 female(女)"),
-        city: z.string().optional().describe("出生城市（用于真太阳时与历史夏令时自动校准，如 深圳、北京、香港）"),
+        city: z.string().optional().describe("出生城市（支持全国360+地级市、港澳台及24海外城市，如 深圳、洛阳、香港、台北、纽约）"),
+        longitude: z.number().min(-180).max(180).optional().describe("可选：自定义出生地经度（东经正/西经负）"),
+        tzOffset: z.number().min(-12).max(14).optional().describe("可选：自定义出生地标准时区（如北京时间 8，纽约 -5）"),
         school: z
           .enum(["combined", "bazi", "ziwei"])
           .optional()
@@ -349,6 +358,7 @@ function createMingliMcpServer(env: WorkerEnv): McpServer {
           .optional()
           .describe("默认展示标签页：fortune(今日与本周运势) / topics(一事一断) / profile(本命画像)"),
       },
+      annotations: READ_ONLY_ANNOTATIONS,
       _meta: {
         ui: { resourceUri: APP_URI },
         "com.google.antigravity/ui": {
@@ -372,6 +382,8 @@ function createMingliMcpServer(env: WorkerEnv): McpServer {
           minute: args.minute ?? 0,
           gender: args.gender ?? "male",
           city: args.city,
+          longitude: args.longitude,
+          tzOffset: args.tzOffset,
         });
         const reading = safeComputeReading(birth, school);
         return {
@@ -416,13 +428,16 @@ function createMingliMcpServer(env: WorkerEnv): McpServer {
         hour: z.number().int().min(0).max(23).optional().describe("出生小时 0-23（如不知具体时辰可不传，自动切换三柱八字模式）"),
         minute: z.number().int().min(0).max(59).optional().describe("出生分钟 0-59"),
         gender: z.enum(["male", "female"]).describe("性别：male(男) 或 female(女)"),
-        city: z.string().optional().describe("出生城市，如 北京、上海、广州、深圳、香港、成都"),
+        city: z.string().optional().describe("出生城市（支持全国360+地级市、港澳台及海外城市，如 北京、深圳、洛阳、香港、台北、纽约）"),
+        longitude: z.number().min(-180).max(180).optional().describe("可选：自定义出生地经度（东经正/西经负）"),
+        tzOffset: z.number().min(-12).max(14).optional().describe("可选：自定义出生地标准时区（默认 8）"),
         school: z
           .enum(["combined", "bazi", "ziwei"])
           .optional()
           .describe("分析流派：combined(八字×中州紫微双轨合参，默认) / bazi(纯八字) / ziwei(纯中州紫微)"),
         question: z.string().optional().describe("用户想咨询的具体问题（如：最近适合跳槽吗？今年财运注意什么？）"),
       },
+      annotations: READ_ONLY_ANNOTATIONS,
       _meta: {
         ui: { resourceUri: APP_URI },
       },
@@ -439,6 +454,8 @@ function createMingliMcpServer(env: WorkerEnv): McpServer {
         minute: args.minute ?? 0,
         gender: args.gender,
         city: args.city,
+        longitude: args.longitude,
+        tzOffset: args.tzOffset,
       });
       const reading = safeComputeReading(birth, school);
       return {
@@ -472,6 +489,7 @@ function createMingliMcpServer(env: WorkerEnv): McpServer {
           .enum(["寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥", "子", "丑"])
           .describe("出生月令地支"),
       },
+      annotations: READ_ONLY_ANNOTATIONS,
     },
     async ({ stem, month }) => {
       const advice = WIKI_DATA.tiaohou[stem]?.[month] ?? "未查到该月调候记录";
@@ -500,6 +518,7 @@ function createMingliMcpServer(env: WorkerEnv): McpServer {
         stem: z.enum(["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"]).describe("天干"),
         star: z.string().optional().describe("可选：查询指定正曜（如 紫微、天机、武曲、破军）"),
       },
+      annotations: READ_ONLY_ANNOTATIONS,
     },
     async ({ stem, star }) => {
       const entry = WIKI_DATA.zhongzhouSihua.find((x) => x.stem === stem)!;
@@ -532,6 +551,7 @@ function createMingliMcpServer(env: WorkerEnv): McpServer {
         query: z.string().describe("检索关键词，如：伤官见官、弃命从格、借星安宫、中州派四化"),
         limit: z.number().int().min(1).max(12).optional(),
       },
+      annotations: READ_ONLY_ANNOTATIONS,
     },
     async ({ query, limit }) => {
       const hits = searchNotes(query, limit ?? 5);
@@ -540,10 +560,90 @@ function createMingliMcpServer(env: WorkerEnv): McpServer {
           ? hits
               .map(
                 (n, i) =>
-                  `${i + 1}. 《${n.title}》（${n.book} ${n.pages}）：${n.summary}\n${n.body.slice(0, 600)}`
+                  `${i + 1}. 《${n.title}》（id: ${n.id} | ${n.book} ${n.pages}）：${n.summary}\n${n.body.slice(0, 600)}\n关联双链：${n.outLinks.slice(0, 6).join("、") || "无"}`
               )
               .join("\n\n---\n\n")
           : `未检索到与“${query}”直接匹配的典籍词条。`;
+      return { content: [{ type: "text", text }] };
+    }
+  );
+
+  server.registerTool(
+    "list_mingli_wiki_index",
+    {
+      title: "列出 LLM Wiki 71 篇命理典籍总目录",
+      description:
+        "列出全部 71 篇结构化命理经典 Wiki 词条目录（含 ID、流派分类、一句话摘要与双链数），用于 LLM Wiki 两步导航：先浏览目录选定 2～4 篇相关词条，再调用 read_mingli_wiki_note 精读全文并顺 [[双链]] 深挖。",
+      inputSchema: {
+        galaxy: z
+          .enum(["all", "bazi", "ziwei", "bridge"])
+          .optional()
+          .describe("可选：按体系过滤，all(全部，默认) / bazi(子平八字) / ziwei(中州紫微) / bridge(跨体系对照)"),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async ({ galaxy }) => {
+      const g = galaxy ?? "all";
+      const list =
+        g === "all"
+          ? WIKI_DATA.notes
+          : WIKI_DATA.notes.filter((n) => n.galaxy === g || (g === "ziwei" && n.galaxy === "bridge"));
+      const lines = [
+        `# 知机命理 LLM Wiki 总目录（共 ${list.length} 篇 / 知识图谱总计 ${WIKI_DATA.stats.edgeCount} 条双链）`,
+        "用法：从下方挑选最契合命盘格局与提问主题的词条 ID，调用 read_mingli_wiki_note 读取完整原文与关联双链。",
+        "",
+        ...list.map(
+          (n) =>
+            `- **${n.id}** [${n.categoryLabel}/${n.galaxy}]（出链${n.outLinks.length}/入链${n.inLinks.length}）：${n.summary.slice(0, 80)}`
+        ),
+      ];
+      return { content: [{ type: "text", text: lines.join("\n") }] };
+    }
+  );
+
+  server.registerTool(
+    "read_mingli_wiki_note",
+    {
+      title: "精读单篇命理 LLM Wiki 完整词条与双链",
+      description:
+        "按词条 ID、标题或别名读取单篇命理经典 Wiki 的完整 Markdown 正文、书目卷页溯源，以及出链(outLinks)/入链(inLinks) 知识图谱双链列表，支持顺藤摸瓜多跳查阅原典。",
+      inputSchema: {
+        id: z.string().describe("词条 ID、标题或别名（如：正官格、大运与小运、中州派星盘推断三大秘法）"),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async ({ id }) => {
+      const note = findNoteByQuery(id);
+      if (!note) {
+        const suggestions = searchNotes(id, 5).map((n) => n.id);
+        return {
+          content: [
+            {
+              type: "text",
+              text:
+                `未找到词条「${id}」。` +
+                (suggestions.length > 0
+                  ? `你可能想找：${suggestions.join("、")}（也可先调用 list_mingli_wiki_index 查看全库目录）。`
+                  : "请先调用 list_mingli_wiki_index 查看全部 71 篇词条 ID。"),
+            },
+          ],
+        };
+      }
+      const citeMeta = [note.book, note.volume, note.pages].filter(Boolean).join(" · ");
+      const text = [
+        `# 《${note.title}》`,
+        `• 词条 ID：${note.id} | 分类：${note.categoryLabel}（${note.galaxy}）`,
+        citeMeta ? `• 典籍出处：${citeMeta}` : "",
+        note.tags.length ? `• 标签：${note.tags.join("、")}` : "",
+        "",
+        note.body,
+        "",
+        "---",
+        `• 知识图谱出链（本篇引用的关联词条，共 ${note.outLinks.length} 篇）：${note.outLinks.join("、") || "无"}`,
+        `• 知识图谱入链（引用本篇的关联词条，共 ${note.inLinks.length} 篇）：${note.inLinks.join("、") || "无"}`,
+      ]
+        .filter((x) => x !== undefined)
+        .join("\n");
       return { content: [{ type: "text", text }] };
     }
   );
@@ -777,9 +877,6 @@ export default {
         stats: WIKI_DATA.stats,
       });
     }
-
-    //Unused helper guard
-    void findNoteByQuery;
 
     return new Response("Not Found", { status: 404 });
   },

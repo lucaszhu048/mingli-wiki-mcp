@@ -116,6 +116,33 @@ body::before {
   min-height: 100vh;
 }
 
+/* MCP App Embedded Iframe Mode: disable 100vh min-heights so auto-resize hosts (ChatGPT / Antigravity) never enter an infinite vertical growth loop */
+html.is-embedded,
+html.is-embedded body {
+  height: auto !important;
+  min-height: 0 !important;
+}
+
+html.is-embedded #app,
+html.is-embedded .onboarding-almanac,
+html.is-embedded .fortune-split-grid,
+html.is-embedded .dashboard-narrow {
+  min-height: 0 !important;
+  height: auto !important;
+}
+
+html.is-embedded .onboarding-almanac {
+  justify-content: flex-start;
+}
+
+html.is-embedded .main-scroll {
+  flex: none;
+}
+
+html.is-embedded .ai-drawer-panel {
+  height: 100%;
+}
+
 .hidden {
   display: none !important;
 }
