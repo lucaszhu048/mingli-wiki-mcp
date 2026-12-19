@@ -136,6 +136,8 @@ export interface BaziChart {
   patternName: string;
   shensha: string[];
   kongWang: string[];
+  natalInteractions: string[]; // 原局四柱内部：天干五合、地支六合/三合/六冲/三刑/六害
+  cycleInteractions: string[]; // 当前大运与今年流年对原局四柱的合冲刑害引动
   daYunStartAge: number;
   daYunList: { ganZhi: string; startAge: number; endAge: number; startYear: number; endYear: number }[];
   currentDaYun: { ganZhi: string; startAge: number; endAge: number; startYear: number; endYear: number } | null;
@@ -194,6 +196,66 @@ export interface ZiweiPalace {
   daXianRange: [number, number];
 }
 
+export interface ZiweiSanFangSummary {
+  palaceName: string;
+  branch: string;
+  stem: string;
+  isEmptyBorrowed: boolean;
+  selfStars: string;
+  oppositePalace: string;
+  trinePalaces: string[];
+}
+
+export interface ZiweiSihuaLanding {
+  lu: { star: string; palace: string; branch: string };
+  quan: { star: string; palace: string; branch: string };
+  ke: { star: string; palace: string; branch: string };
+  ji: { star: string; palace: string; branch: string };
+}
+
+export interface ZiweiLiuYaoSet {
+  luCun: string; // e.g. "财帛[巳]"
+  qingYang: string;
+  tuoLuo: string;
+  tianMa: string;
+  tianKui: string;
+  tianYue: string;
+}
+
+export interface ZiweiDynamicLayers {
+  targetYear: number;
+  nominalAge: number;
+  daXian: {
+    palaceName: string;
+    branch: string;
+    stem: string;
+    range: [number, number];
+    sihua: ZiweiSihuaLanding;
+    liuYao: ZiweiLiuYaoSet;
+  };
+  liuNian: {
+    yearGanZhi: string;
+    branch: string;
+    palaceName: string;
+    sihua: ZiweiSihuaLanding;
+    liuYao: ZiweiLiuYaoSet;
+  };
+  overlapAlerts: string[]; // 中州派原局×大限×流年三层冲会叠象预警
+}
+
+export interface AnnualMonthTransit {
+  monthIndex: number; // 1(寅/立春) .. 12(丑/小寒)
+  jieQiName: string;
+  solarRange: string; // e.g. "2026-02-04~03-04"
+  monthGanZhi: string;
+  baziTenGod: string;
+  baziFavorable: boolean;
+  baziNote: string;
+  ziweiPalace?: string; // e.g. "事业[午]"
+  ziweiSihuaBrief?: string; // e.g. "廉贞禄 / 太阳忌"
+  isCurrent: boolean;
+}
+
 export interface ZiweiChart {
   boardType: ZiweiBoardType;
   lunarYearGanZhi: string;
@@ -209,6 +271,8 @@ export interface ZiweiChart {
   yearSihua: { lu: string; quan: string; ke: string; ji: string };
   palaces: ZiweiPalace[]; // length 12, indexed 0=子 .. 11=亥
   patterns: string[];
+  keyPalaceSanFang: ZiweiSanFangSummary[];
+  dynamicLayers: ZiweiDynamicLayers;
 }
 
 export interface DailyTransit {
@@ -468,20 +532,38 @@ export function buildFullCharts(input: BirthInput, targetDate = new Date()) {
     time: tGZ ? makePillar(tGZ, ec.getTimeNaYin()) : null,
   };
 
-  // Score five elements
+  // Score five elements (with hidden-stem root distribution: 100% / 70-30 / 60-25-15)
   const elementScores: Record<string, number> = { 木: 0, 火: 0, 土: 0, 金: 0, 水: 0 };
   const addScore = (el: string, val: number) => {
     elementScores[el] = (elementScores[el] ?? 0) + val;
   };
+  const addBranchScore = (zhi: string, totalWeight: number) => {
+    const hidden = BRANCH_HIDDEN[zhi] ?? [];
+    if (hidden.length === 1) {
+      addScore(STEM_ELEMENT[hidden[0]], totalWeight);
+    } else if (hidden.length === 2) {
+      addScore(STEM_ELEMENT[hidden[0]], totalWeight * 0.7);
+      addScore(STEM_ELEMENT[hidden[1]], totalWeight * 0.3);
+    } else if (hidden.length >= 3) {
+      addScore(STEM_ELEMENT[hidden[0]], totalWeight * 0.6);
+      addScore(STEM_ELEMENT[hidden[1]], totalWeight * 0.25);
+      addScore(STEM_ELEMENT[hidden[2]], totalWeight * 0.15);
+    } else {
+      addScore(BRANCH_ELEMENT[zhi], totalWeight);
+    }
+  };
   addScore(STEM_ELEMENT[pillars.year.gan], 10);
-  addScore(BRANCH_ELEMENT[pillars.year.zhi], 12);
+  addBranchScore(pillars.year.zhi, 12);
   addScore(STEM_ELEMENT[pillars.month.gan], 12);
-  addScore(BRANCH_ELEMENT[pillars.month.zhi], 30); // 月令提纲最重
+  addBranchScore(pillars.month.zhi, 30); // 月令提纲最重
   addScore(STEM_ELEMENT[pillars.day.gan], 10);
-  addScore(BRANCH_ELEMENT[pillars.day.zhi], 16);
+  addBranchScore(pillars.day.zhi, 16);
   if (pillars.time) {
     addScore(STEM_ELEMENT[pillars.time.gan], 10);
-    addScore(BRANCH_ELEMENT[pillars.time.zhi], 14);
+    addBranchScore(pillars.time.zhi, 14);
+  }
+  for (const k of Object.keys(elementScores)) {
+    elementScores[k] = Math.round(elementScores[k] * 10) / 10;
   }
   const totalScore = Object.values(elementScores).reduce((a, b) => a + b, 0) || 1;
   const motherElement = Object.keys(PRODUCE).find((k) => PRODUCE[k] === dayElement)!;
@@ -643,6 +725,23 @@ export function buildFullCharts(input: BirthInput, targetDate = new Date()) {
   const currentDaYun =
     daYunList.find((d) => curYear >= d.startYear && curYear <= d.endYear) ?? daYunList[0] ?? null;
 
+  // Compute full natal & cycle Bazi interactions (天干五合、地支六合/三合/六冲/三刑/六害)
+  const cnNow = getChinaNow(targetDate);
+  const curSolar = Solar.fromYmdHms(
+    cnNow.getUTCFullYear(),
+    cnNow.getUTCMonth() + 1,
+    cnNow.getUTCDate(),
+    12,
+    0,
+    0
+  );
+  const curYearGZ = curSolar.getLunar().getEightChar().getYear();
+  const { natalInteractions, cycleInteractions } = computeBaziInteractions(
+    pillars,
+    currentDaYun?.ganZhi ?? null,
+    curYearGZ
+  );
+
   const bazi: BaziChart = {
     hasTimePillar: hasBirthTime,
     pillars,
@@ -658,6 +757,8 @@ export function buildFullCharts(input: BirthInput, targetDate = new Date()) {
     patternName,
     shensha,
     kongWang,
+    natalInteractions,
+    cycleInteractions,
     daYunStartAge: daYunList[0]?.startAge ?? 1,
     daYunList,
     currentDaYun,
@@ -895,6 +996,15 @@ export function buildFullCharts(input: BirthInput, targetDate = new Date()) {
       patterns.push("禄马交驰发财格");
     }
 
+    const keyPalaceSanFang = buildKeyPalaceSanFang(palaces);
+    const dynamicLayers = buildZiweiDynamicLayers(
+      palaces,
+      mingIndex,
+      yearSihua,
+      input.year,
+      targetDate
+    );
+
     ziwei = {
       boardType,
       lunarYearGanZhi: `${zwYearGan}${zwYearZhi}`,
@@ -910,6 +1020,8 @@ export function buildFullCharts(input: BirthInput, targetDate = new Date()) {
       yearSihua,
       palaces,
       patterns,
+      keyPalaceSanFang,
+      dynamicLayers,
     };
   }
 
@@ -1115,4 +1227,449 @@ export function computeDailyTransit(
     dos: dos.slice(0, 3),
     donts: donts.slice(0, 3),
   };
+}
+
+
+// ============================================================================
+// V2.2 Precision Engines: Bazi Interactions, Zhongzhou 3-Layer SiHua/LiuYao,
+// Key Palace SanFangSiZheng & 12-Month Solar-Term Transits
+// ============================================================================
+
+const STEM_FIVE_HARMONY: Record<string, { partner: string; result: string }> = {
+  甲: { partner: "己", result: "土" }, 己: { partner: "甲", result: "土" },
+  乙: { partner: "庚", result: "金" }, 庚: { partner: "乙", result: "金" },
+  丙: { partner: "辛", result: "水" }, 辛: { partner: "丙", result: "水" },
+  丁: { partner: "壬", result: "木" }, 壬: { partner: "丁", result: "木" },
+  戊: { partner: "癸", result: "火" }, 癸: { partner: "戊", result: "火" },
+};
+
+const SIX_HARM: Record<string, string> = {
+  子: "未", 未: "子", 丑: "午", 午: "丑", 寅: "巳", 巳: "寅",
+  卯: "辰", 辰: "卯", 申: "亥", 亥: "申", 酉: "戌", 戌: "酉",
+};
+
+const THREE_HARMONY_GROUPS: { branches: [string, string, string]; element: string; label: string }[] = [
+  { branches: ["申", "子", "辰"], element: "水", label: "申子辰三合水局" },
+  { branches: ["寅", "午", "戌"], element: "火", label: "寅午戌三合火局" },
+  { branches: ["巳", "酉", "丑"], element: "金", label: "巳酉丑三合金局" },
+  { branches: ["亥", "卯", "未"], element: "木", label: "亥卯未三合木局" },
+];
+
+const SELF_PUNISH = new Set(["辰", "午", "酉", "亥"]);
+
+function isStemClash(s1: string, s2: string): boolean {
+  const e1 = STEM_ELEMENT[s1];
+  const e2 = STEM_ELEMENT[s2];
+  return (CONTROL[e1] === e2 || CONTROL[e2] === e1) && STEM_YANG[s1] === STEM_YANG[s2];
+}
+
+function computeBaziInteractions(
+  pillars: BaziChart["pillars"],
+  daYunGZ: string | null,
+  yearGZ: string
+): { natalInteractions: string[]; cycleInteractions: string[] } {
+  const cols: { label: string; gan: string; zhi: string }[] = [
+    { label: "年", gan: pillars.year.gan, zhi: pillars.year.zhi },
+    { label: "月", gan: pillars.month.gan, zhi: pillars.month.zhi },
+    { label: "日", gan: pillars.day.gan, zhi: pillars.day.zhi },
+  ];
+  if (pillars.time) cols.push({ label: "时", gan: pillars.time.gan, zhi: pillars.time.zhi });
+
+  const natal: string[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (arr: string[], msg: string) => {
+    if (!seen.has(msg)) {
+      seen.add(msg);
+      arr.push(msg);
+    }
+  };
+
+  // Pairwise natal checks
+  for (let i = 0; i < cols.length; i++) {
+    for (let j = i + 1; j < cols.length; j++) {
+      const a = cols[i];
+      const b = cols[j];
+      const pairTag = `${a.label}${b.label}`;
+      if (STEM_FIVE_HARMONY[a.gan]?.partner === b.gan) {
+        pushUnique(natal, `${pairTag}干【${a.gan}${b.gan}五合(${STEM_FIVE_HARMONY[a.gan].result})】`);
+      }
+      if (SIX_CLASH[a.zhi] === b.zhi) {
+        pushUnique(natal, `${pairTag}支【${a.zhi}${b.zhi}六冲】`);
+      }
+      if (SIX_HARMONY[a.zhi] === b.zhi) {
+        pushUnique(natal, `${pairTag}支【${a.zhi}${b.zhi}六合】`);
+      }
+      if (SIX_HARM[a.zhi] === b.zhi) {
+        pushUnique(natal, `${pairTag}支【${a.zhi}${b.zhi}六害】`);
+      }
+      if ((a.zhi === "子" && b.zhi === "卯") || (a.zhi === "卯" && b.zhi === "子")) {
+        pushUnique(natal, `${pairTag}支【子卯无礼之刑】`);
+      }
+      if (a.zhi === b.zhi && SELF_PUNISH.has(a.zhi)) {
+        pushUnique(natal, `${pairTag}支【${a.zhi}${b.zhi}自刑】`);
+      }
+    }
+  }
+
+  const natalBranchSet = new Set(cols.map((c) => c.zhi));
+  for (const grp of THREE_HARMONY_GROUPS) {
+    const hits = grp.branches.filter((b) => natalBranchSet.has(b));
+    if (hits.length === 3) {
+      pushUnique(natal, `原局成【${grp.label}】`);
+    } else if (hits.length === 2 && hits.includes(grp.branches[1])) {
+      pushUnique(natal, `原局【${hits.join("")}半合${grp.element}局】`);
+    }
+  }
+  const yinSiShen = ["寅", "巳", "申"].filter((b) => natalBranchSet.has(b));
+  if (yinSiShen.length === 3) pushUnique(natal, "原局【寅巳申三刑全】");
+  else if (yinSiShen.length === 2) pushUnique(natal, `原局【${yinSiShen.join("")}相刑】`);
+
+  const chouXuWei = ["丑", "戌", "未"].filter((b) => natalBranchSet.has(b));
+  if (chouXuWei.length === 3) pushUnique(natal, "原局【丑戌未三刑全】");
+
+  // Cycle (DaYun & LiuNian) vs Natal Pillars
+  const cycle: string[] = [];
+  const checkCycleAgainstNatal = (tag: string, gz: string) => {
+    if (gz.length !== 2) return;
+    const g = gz[0];
+    const z = gz[1];
+    for (const c of cols) {
+      const targetName =
+        c.label === "月" ? "月令提纲" : c.label === "日" ? "日支夫妻宫" : `${c.label}柱`;
+      if (SIX_CLASH[z] === c.zhi) {
+        if (isStemClash(g, c.gan)) {
+          cycle.push(`${tag}【${gz}】与${targetName}【${c.gan}${c.zhi}】天克地冲（强变动信号）`);
+        } else {
+          cycle.push(`${tag}支【${z}】冲动${targetName}【${c.zhi}】`);
+        }
+      } else if (SIX_HARMONY[z] === c.zhi) {
+        cycle.push(`${tag}支【${z}】与${targetName}【${c.zhi}】六合`);
+      } else if (g === c.gan && z === c.zhi) {
+        cycle.push(`${tag}【${gz}】伏吟${targetName}【${c.gan}${c.zhi}】`);
+      }
+      if (STEM_FIVE_HARMONY[g]?.partner === c.gan && c.label === "日") {
+        cycle.push(`${tag}干【${g}】合动日主【${c.gan}】（${g}${c.gan}五合）`);
+      }
+    }
+    // Check if cycle branch completes a full 3-harmony with 2 natal branches
+    for (const grp of THREE_HARMONY_GROUPS) {
+      if (grp.branches.includes(z)) {
+        const others = grp.branches.filter((b) => b !== z);
+        if (others.every((b) => natalBranchSet.has(b))) {
+          cycle.push(`${tag}支【${z}】引动原局凑全【${grp.label}】`);
+        }
+      }
+    }
+  };
+
+  if (daYunGZ) checkCycleAgainstNatal("当前大运", daYunGZ);
+  checkCycleAgainstNatal(`今年流年`, yearGZ);
+  if (daYunGZ && daYunGZ === yearGZ) {
+    cycle.unshift(`大运与流年同为【${yearGZ}】（岁运并临）`);
+  }
+
+  return { natalInteractions: natal, cycleInteractions: cycle };
+}
+
+function formatPalaceBriefForSanFang(pal: ZiweiPalace): string {
+  const isEmpty = pal.majorStars.length === 0;
+  const effMaj = isEmpty ? pal.borrowedMajorStars : pal.majorStars;
+  const effAux = isEmpty
+    ? [...pal.auxStars, ...pal.borrowedAuxStars.map((x) => `${x}借`)]
+    : pal.auxStars;
+  const effSha = isEmpty
+    ? [...pal.shaStars, ...pal.borrowedShaStars.map((x) => `${x}借`)]
+    : pal.shaStars;
+  const maj =
+    effMaj.map((s) => `${s.name}(${s.brightness}${s.sihua ? "·" + s.sihua : ""})`).join("、") +
+    (isEmpty ? "[借]" : "");
+  const extras = [
+    effAux.length ? `辅:${effAux.join("、")}` : "",
+    effSha.length ? `煞:${effSha.join("、")}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return `${pal.palaceName}[${pal.stem}${pal.branch}]：${maj || "空宫"}${extras ? `（${extras}）` : ""}`;
+}
+
+function buildKeyPalaceSanFang(palaces: ZiweiPalace[]): ZiweiSanFangSummary[] {
+  const targets = ["命宫", "事业", "财帛", "夫妻"];
+  return targets.map((name) => {
+    const pal = palaces.find((p) => p.palaceName === name) ?? palaces[0];
+    const opp = palaces[mod12(pal.index + 6)];
+    const t1 = palaces[mod12(pal.index + 4)];
+    const t2 = palaces[mod12(pal.index - 4)];
+    return {
+      palaceName: pal.palaceName,
+      branch: pal.branch,
+      stem: pal.stem,
+      isEmptyBorrowed: pal.majorStars.length === 0,
+      selfStars: formatPalaceBriefForSanFang(pal),
+      oppositePalace: formatPalaceBriefForSanFang(opp),
+      trinePalaces: [formatPalaceBriefForSanFang(t1), formatPalaceBriefForSanFang(t2)],
+    };
+  });
+}
+
+function findStarPalace(palaces: ZiweiPalace[], starName: string): ZiweiPalace {
+  const direct = palaces.find(
+    (p) =>
+      p.majorStars.some((s) => s.name === starName) ||
+      p.auxStars.some((a) => a.replace(/\(.*\)/, "") === starName)
+  );
+  return direct ?? palaces[0];
+}
+
+function mapSihuaLandings(palaces: ZiweiPalace[], stem: string): ZiweiSihuaLanding {
+  const sh = ZHONGZHOU_SIHUA[stem] ?? ZHONGZHOU_SIHUA["甲"];
+  const mk = (star: string) => {
+    const p = findStarPalace(palaces, star);
+    return { star, palace: p.palaceName, branch: p.branch };
+  };
+  return {
+    lu: mk(sh.lu),
+    quan: mk(sh.quan),
+    ke: mk(sh.ke),
+    ji: mk(sh.ji),
+  };
+}
+
+function computeLiuYaoPositions(palaces: ZiweiPalace[], stem: string, branch: string): ZiweiLiuYaoSet {
+  const fmt = (idx: number) => {
+    const p = palaces[mod12(idx)];
+    return `${p.palaceName}[${p.branch}]`;
+  };
+  const luIdx = getLuCunIndex(stem);
+  const brIdx = Math.max(0, BRANCHES.indexOf(branch as typeof BRANCHES[number]));
+  const [kuiIdx, yueIdx] = getKuiYueIndices(stem);
+  return {
+    luCun: fmt(luIdx),
+    qingYang: fmt(luIdx + 1),
+    tuoLuo: fmt(luIdx - 1),
+    tianMa: fmt(getTianMaIndex(brIdx)),
+    tianKui: fmt(kuiIdx),
+    tianYue: fmt(yueIdx),
+  };
+}
+
+function buildZiweiDynamicLayers(
+  palaces: ZiweiPalace[],
+  mingIndex: number,
+  yearSihua: { lu: string; quan: string; ke: string; ji: string },
+  birthYear: number,
+  targetDate: Date
+): ZiweiDynamicLayers {
+  const cnNow = getChinaNow(targetDate);
+  const y = cnNow.getUTCFullYear();
+  const solar = Solar.fromYmdHms(y, cnNow.getUTCMonth() + 1, cnNow.getUTCDate(), 12, 0, 0);
+  const lunar = solar.getLunar();
+  const lnYearGan = lunar.getYearGan();
+  const lnYearZhi = lunar.getYearZhi();
+  const nominalAge = Math.max(1, y - birthYear + 1);
+
+  const dxPal =
+    palaces.find((p) => nominalAge >= p.daXianRange[0] && nominalAge <= p.daXianRange[1]) ??
+    palaces[mingIndex];
+  const lnPal = palaces.find((p) => p.branch === lnYearZhi) ?? palaces[mingIndex];
+
+  const dxSihua = mapSihuaLandings(palaces, dxPal.stem);
+  const lnSihua = mapSihuaLandings(palaces, lnYearGan);
+  const dxLiuYao = computeLiuYaoPositions(palaces, dxPal.stem, dxPal.branch);
+  const lnLiuYao = computeLiuYaoPositions(palaces, lnYearGan, lnYearZhi);
+
+  // Detect Zhongzhou 3-layer SiHua & Sha overlap alerts (L4017-L4029)
+  const alerts: string[] = [];
+  const natalJiPal = findStarPalace(palaces, yearSihua.ji);
+  const dxJiPal = findStarPalace(palaces, dxSihua.ji.star);
+  const lnJiPal = findStarPalace(palaces, lnSihua.ji.star);
+  const natalLuPal = findStarPalace(palaces, yearSihua.lu);
+  const dxLuPal = findStarPalace(palaces, dxSihua.lu.star);
+  const lnLuPal = findStarPalace(palaces, lnSihua.lu.star);
+
+  const checkPair = (
+    p1: ZiweiPalace,
+    l1: string,
+    p2: ZiweiPalace,
+    l2: string,
+    kind: "ji" | "lu"
+  ) => {
+    if (p1.index === p2.index) {
+      alerts.push(
+        kind === "ji"
+          ? `【双忌同宫（最强警示）】${l1}与${l2}同落原局「${p1.palaceName}[${p1.branch}]」，该领域压力集中、防执念误判`
+          : `【双禄叠宫（强机遇）】${l1}与${l2}同落原局「${p1.palaceName}[${p1.branch}]」，利主动放大成果`
+      );
+    } else if (mod12(p1.index + 6) === p2.index) {
+      alerts.push(
+        kind === "ji"
+          ? `【双忌对冲（次强警示）】${l1}（${p1.palaceName}）与${l2}（${p2.palaceName}）在「${p1.branch}-${p2.branch}轴」对冲，防突发波折`
+          : `【双禄对拱】${l1}（${p1.palaceName}）与${l2}（${p2.palaceName}）对宫相照，外援与变现顺畅`
+      );
+    }
+  };
+
+  checkPair(dxJiPal, `大限${dxSihua.ji.star}忌`, lnJiPal, `流年${lnSihua.ji.star}忌`, "ji");
+  checkPair(natalJiPal, `生年${yearSihua.ji}忌`, lnJiPal, `流年${lnSihua.ji.star}忌`, "ji");
+  checkPair(natalJiPal, `生年${yearSihua.ji}忌`, dxJiPal, `大限${dxSihua.ji.star}忌`, "ji");
+  checkPair(dxLuPal, `大限${dxSihua.lu.star}禄`, lnLuPal, `流年${lnSihua.lu.star}禄`, "lu");
+  checkPair(natalLuPal, `生年${yearSihua.lu}禄`, lnLuPal, `流年${lnSihua.lu.star}禄`, "lu");
+
+  // 禄逢冲破：流年化忌同宫或对冲大限/生年化禄
+  if (lnJiPal.index === dxLuPal.index || mod12(lnJiPal.index + 6) === dxLuPal.index) {
+    alerts.push(
+      `【禄逢忌冲】流年${lnSihua.ji.star}忌（${lnJiPal.palaceName}）冲会大限${dxSihua.lu.star}禄（${dxLuPal.palaceName}），防先甜后苦或见好不收`
+    );
+  }
+
+  // 羊陀夹忌 / 双羊冲会
+  const dxYangIdx = mod12(getLuCunIndex(dxPal.stem) + 1);
+  const lnYangIdx = mod12(getLuCunIndex(lnYearGan) + 1);
+  const lnLuIdx = getLuCunIndex(lnYearGan);
+  if (dxYangIdx === lnYangIdx || mod12(dxYangIdx + 6) === lnYangIdx) {
+    alerts.push(
+      `【运羊冲流羊】大限擎羊（${palaces[dxYangIdx].palaceName}）与流年擎羊（${palaces[lnYangIdx].palaceName}）冲会，办事忌急躁硬碰与口舌冲突`
+    );
+  }
+  if (lnLuIdx === lnJiPal.index || lnLuIdx === dxJiPal.index) {
+    const p = palaces[lnLuIdx];
+    alerts.push(
+      `【羊陀夹忌】流年擎羊、陀罗夹住化忌所在的「${p.palaceName}[${p.branch}]」，该宫领域宜守成、忌冒进`
+    );
+  }
+
+  return {
+    targetYear: y,
+    nominalAge,
+    daXian: {
+      palaceName: dxPal.palaceName,
+      branch: dxPal.branch,
+      stem: dxPal.stem,
+      range: dxPal.daXianRange,
+      sihua: dxSihua,
+      liuYao: dxLiuYao,
+    },
+    liuNian: {
+      yearGanZhi: `${lnYearGan}${lnYearZhi}`,
+      branch: lnYearZhi,
+      palaceName: lnPal.palaceName,
+      sihua: lnSihua,
+      liuYao: lnLiuYao,
+    },
+    overlapAlerts: alerts,
+  };
+}
+
+const ANNUAL_JIEQI_ORDER = [
+  "立春", "惊蛰", "清明", "立夏", "芒种", "小暑",
+  "立秋", "白露", "寒露", "立冬", "大雪", "小寒",
+] as const;
+
+// Compute exact 12 solar-term months of the current Ganzhi year (寅月立春 -> 丑月小寒)
+export function computeAnnualMonths(
+  targetJsDate: Date,
+  bazi: BaziChart,
+  ziwei: ZiweiChart | null
+): AnnualMonthTransit[] {
+  const cnNow = getChinaNow(targetJsDate);
+  const nowY = cnNow.getUTCFullYear();
+  const nowM = cnNow.getUTCMonth() + 1;
+  const nowD = cnNow.getUTCDate();
+  const nowYmd = `${nowY}-${String(nowM).padStart(2, "0")}-${String(nowD).padStart(2, "0")}`;
+
+  // Determine the Ganzhi year (before 立春 belongs to previous Gregorian year's Ganzhi year)
+  const curLiChun = Solar.fromYmdHms(nowY, 6, 15, 12, 0, 0).getLunar().getJieQiTable()["立春"];
+  const gzYear = curLiChun && nowYmd < curLiChun.toYmd() ? nowY - 1 : nowY;
+
+  const tblCur = Solar.fromYmdHms(gzYear, 6, 15, 12, 0, 0).getLunar().getJieQiTable();
+  const tblNext = Solar.fromYmdHms(gzYear + 1, 6, 15, 12, 0, 0).getLunar().getJieQiTable();
+  const tblNextJan = Solar.fromYmdHms(gzYear + 1, 1, 15, 12, 0, 0).getLunar().getJieQiTable();
+
+  const starts: Solar[] = ANNUAL_JIEQI_ORDER.map((jq, idx) =>
+    idx < 11 ? tblCur[jq] : tblNextJan["小寒"]
+  );
+  const nextLiChun = tblNext["立春"];
+
+  // Precompute Zhongzhou DouJun for this Ganzhi year
+  let douJunIdx = -1;
+  if (ziwei) {
+    const midSolar = Solar.fromYmdHms(gzYear, 6, 15, 12, 0, 0);
+    const lnZhi = midSolar.getLunar().getYearZhi();
+    const lnIdx = BRANCHES.indexOf(lnZhi as typeof BRANCHES[number]);
+    const birthM = ziwei.lunarMonthUsed;
+    const birthTimeIdx = mod12(ziwei.shenIndex - 2 - (birthM - 1));
+    douJunIdx = mod12(lnIdx - (birthM - 1) + birthTimeIdx);
+  }
+
+  const natalDayBr = bazi.pillars.day.zhi;
+  const natalMonthBr = bazi.pillars.month.zhi;
+  const out: AnnualMonthTransit[] = [];
+
+  for (let i = 0; i < 12; i++) {
+    const st = starts[i];
+    const nextSt = i < 11 ? starts[i + 1] : nextLiChun;
+    if (!st || !nextSt) continue;
+
+    // Sample midpoint (+10 days after JieQi start) to guarantee exact month GanZhi
+    const stUtc = Date.UTC(st.getYear(), st.getMonth() - 1, st.getDay());
+    const endUtc = Date.UTC(nextSt.getYear(), nextSt.getMonth() - 1, nextSt.getDay()) - 86400000;
+    const midDate = new Date(stUtc + 10 * 86400000);
+    const endDate = new Date(endUtc);
+
+    const midSolar = Solar.fromYmdHms(
+      midDate.getUTCFullYear(),
+      midDate.getUTCMonth() + 1,
+      midDate.getUTCDate(),
+      12,
+      0,
+      0
+    );
+    const monthGZ = midSolar.getLunar().getEightChar().getMonth();
+    const mGan = monthGZ[0];
+    const mZhi = monthGZ[1];
+    const tenGod = getTenGod(bazi.dayMaster, mGan);
+    const gFav = bazi.favorableElements.includes(STEM_ELEMENT[mGan]);
+    const zFav = bazi.favorableElements.includes(BRANCH_ELEMENT[mZhi]);
+
+    const notes: string[] = [];
+    if (gFav && zFav) notes.push("干支双合喜用");
+    else if (zFav) notes.push("地支得喜用");
+    else if (gFav) notes.push("天干透喜用");
+    else notes.push("偏重考验蓄力");
+    if (SIX_CLASH[mZhi] === natalDayBr) notes.push(`冲日支(${natalDayBr})`);
+    if (SIX_CLASH[mZhi] === natalMonthBr) notes.push(`冲月令(${natalMonthBr})`);
+    if (SIX_HARMONY[mZhi] === natalDayBr) notes.push(`合日支(${natalDayBr})`);
+
+    const startYmd = st.toYmd();
+    const endYmd = `${endDate.getUTCFullYear()}-${String(endDate.getUTCMonth() + 1).padStart(2, "0")}-${String(
+      endDate.getUTCDate()
+    ).padStart(2, "0")}`;
+    const shortEnd = `${String(endDate.getUTCMonth() + 1).padStart(2, "0")}-${String(
+      endDate.getUTCDate()
+    ).padStart(2, "0")}`;
+
+    let ziweiPalace: string | undefined;
+    let ziweiSihuaBrief: string | undefined;
+    if (ziwei && douJunIdx >= 0) {
+      const lyIdx = mod12(douJunIdx + i);
+      const pal = ziwei.palaces[lyIdx];
+      ziweiPalace = `${pal.palaceName}[${pal.branch}]`;
+      const lySh = ZHONGZHOU_SIHUA[mGan];
+      if (lySh) ziweiSihuaBrief = `${lySh.lu}禄 / ${lySh.ji}忌`;
+    }
+
+    out.push({
+      monthIndex: i + 1,
+      jieQiName: ANNUAL_JIEQI_ORDER[i],
+      solarRange: `${startYmd}~${shortEnd}`,
+      monthGanZhi: monthGZ,
+      baziTenGod: tenGod,
+      baziFavorable: gFav || zFav,
+      baziNote: notes.join("·"),
+      ziweiPalace,
+      ziweiSihuaBrief,
+      isCurrent: nowYmd >= startYmd && nowYmd <= endYmd,
+    });
+  }
+
+  return out;
 }

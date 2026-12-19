@@ -1,6 +1,7 @@
 import { WIKI_DATA } from "../generated/wiki-data";
 import type { WikiRetrievalResult } from "./wiki-navigator";
 import {
+  type AnnualMonthTransit,
   type BirthInput,
   type BaziChart,
   type ZiweiChart,
@@ -13,9 +14,14 @@ import {
   SIX_HARMONY,
   ZHONGZHOU_SIHUA,
   buildFullCharts,
+  computeAnnualMonths,
   computeDailyTransit,
   getTenGod,
 } from "./astrology";
+import {
+  recallZhongzhouPalaceNotes,
+  type ZhongzhouPalaceNote,
+} from "./zhongzhou-star-palace";
 
 export type TopicKey = "year" | "career" | "wealth" | "love" | "timing" | "custom";
 
@@ -68,6 +74,8 @@ export interface FullReadingResult {
     cautionDays: { dateYmd: string; weekday: string; reason: string; score: number }[];
     days: DailyTransit[];
   };
+  annualMonths: AnnualMonthTransit[];
+  ziweiPalaceNotes: ZhongzhouPalaceNote[];
   topics: Record<Exclude<TopicKey, "custom">, TopicReading>;
   evidences: EvidenceCite[];
 }
@@ -717,6 +725,14 @@ export function buildCompleteReading(
     },
   };
 
+  const annualMonths = computeAnnualMonths(
+    now,
+    bazi,
+    effectiveSchool === "bazi" ? null : ziwei
+  );
+  const ziweiPalaceNotes =
+    effectiveSchool !== "bazi" && ziwei ? recallZhongzhouPalaceNotes(ziwei) : [];
+
   return {
     effectiveSchool,
     downgradeNotice,
@@ -724,8 +740,8 @@ export function buildCompleteReading(
     bazi,
     ziwei: effectiveSchool === "bazi" ? null : ziwei,
     sourceMeta: {
-      chartEngine: "标准历法与典籍原规（lunar-typescript +《三命通会》神煞 + 王亭之中州派安星/四化/借星/斗君）",
-      classicalDirect: "经典原典直引（《穷通宝鉴》120组调候、《滴天髓》十干原诀、《三命通会》格局、《中州派讲义》）",
+      chartEngine: "标准历法与典籍原规（lunar-typescript +《三命通会》神煞合冲 + 王亭之中州派安星/三层四化/借星/斗君流月）",
+      classicalDirect: "经典原典直引（《穷通宝鉴》120组调候、《滴天髓》十干原诀、《三命通会》格局、《中州派讲义》星系落宫精断）",
       heuristicScoring: "启发式量化模型（身强弱百分比、每日 38–95 能量分与 7 日红黑榜排序为现代辅助量化，非古籍固有分值）",
       modernCopy: "现代场景参考文案（行业建议、日常宜忌与行动处方系基于五行/十神象义转译的现代决策参考）",
     },
@@ -749,6 +765,8 @@ export function buildCompleteReading(
       cautionDays,
       days,
     },
+    annualMonths,
+    ziweiPalaceNotes,
     topics,
     evidences,
   };
@@ -772,7 +790,9 @@ export function buildMasterLlmPrompts(
   const baziSummary =
     `四柱：年【${p.year.gan}${p.year.zhi}(${p.year.tenGod})】 月【${p.month.gan}${p.month.zhi}(${p.month.tenGod})】 日【${p.day.gan}${p.day.zhi}(日元)】 ` +
     (p.time ? `时【${p.time.gan}${p.time.zhi}(${p.time.tenGod})】` : "【时辰未知·三柱模式】") +
-    ` | 格局：${reading.bazi.patternName} | 强弱：${reading.bazi.strengthLevel}(${reading.bazi.strengthScore}) | 喜用五行：${reading.bazi.favorableElements.join("、")} | 忌神五行：${reading.bazi.avoidElements.join("、")} | 神煞：${reading.bazi.shensha.join("、") || "无特殊"} | 当前大运：${reading.bazi.currentDaYun?.ganZhi ?? "未上运"}`;
+    ` | 格局：${reading.bazi.patternName} | 强弱：${reading.bazi.strengthLevel}(${reading.bazi.strengthScore}) | 扶抑喜用：${reading.bazi.favorableElements.join("、")} | 忌神：${reading.bazi.avoidElements.join("、")} | 神煞：${reading.bazi.shensha.join("、") || "无特殊"} | 当前大运：${reading.bazi.currentDaYun?.ganZhi ?? "未上运"}` +
+    (reading.bazi.natalInteractions.length ? `\n• 八字原局合冲刑害：${reading.bazi.natalInteractions.join("；")}` : "") +
+    (reading.bazi.cycleInteractions.length ? `\n• 岁运引动原局：${reading.bazi.cycleInteractions.join("；")}` : "");
 
   const ziweiSummary = reading.ziwei
     ? `紫微（${reading.ziwei.wuXingJuName}·${reading.ziwei.boardType === "tian" ? "天盘" : reading.ziwei.boardType === "di" ? "地盘" : "人盘"}）：` +
@@ -785,10 +805,46 @@ export function buildMasterLlmPrompts(
         .join(" | ")
     : "（未启用紫微斗数盘）";
 
+  const ziweiDynamicBlock = reading.ziwei
+    ? (() => {
+        const dl = reading.ziwei.dynamicLayers;
+        const fmtSh = (s: typeof dl.daXian.sihua) =>
+          `${s.lu.star}禄(${s.lu.palace})、${s.quan.star}权(${s.quan.palace})、${s.ke.star}科(${s.ke.palace})、${s.ji.star}忌(${s.ji.palace})`;
+        return [
+          `• 中州大限（${dl.daXian.range[0]}-${dl.daXian.range[1]}岁 · 原局${dl.daXian.palaceName}[${dl.daXian.stem}${dl.daXian.branch}]）：大限四化 ${fmtSh(dl.daXian.sihua)}｜运羊(${dl.daXian.liuYao.qingYang})/运陀(${dl.daXian.liuYao.tuoLuo})/运禄(${dl.daXian.liuYao.luCun})/运马(${dl.daXian.liuYao.tianMa})`,
+          `• 中州流年（${dl.liuNian.yearGanZhi}年 · 入原局${dl.liuNian.palaceName}[${dl.liuNian.branch}]）：流年四化 ${fmtSh(dl.liuNian.sihua)}｜流羊(${dl.liuNian.liuYao.qingYang})/流陀(${dl.liuNian.liuYao.tuoLuo})/流禄(${dl.liuNian.liuYao.luCun})/流马(${dl.liuNian.liuYao.tianMa})`,
+          ...(dl.overlapAlerts.length ? [`• 中州三层叠冲预警：${dl.overlapAlerts.join("；")}`] : []),
+        ].join("\n");
+      })()
+    : "";
+
   const cycleSummary = [
     `• 当前大运：${reading.persona.currentCycleSummary}`,
     ...reading.topics.year.keyPoints.slice(0, 2).map((kp) => `• ${kp}`),
+    ...(ziweiDynamicBlock ? [ziweiDynamicBlock] : []),
   ].join("\n");
+
+  const annualMonthsSummary = reading.annualMonths
+    .map(
+      (m) =>
+        `${m.isCurrent ? "★" : " "}第${m.monthIndex}月(${m.jieQiName} ${m.solarRange}) ${m.monthGanZhi}[${m.baziTenGod}] ${m.baziNote}${
+          m.ziweiPalace ? ` | 紫微流月入${m.ziweiPalace}(${m.ziweiSihuaBrief})` : ""
+        }`
+    )
+    .join("\n");
+
+  const starPalaceBlock =
+    reading.ziweiPalaceNotes.length > 0
+      ? `\n\n【中州派命/财/官/夫星系落宫原典精断】\n` +
+        reading.ziweiPalaceNotes
+          .map(
+            (n) =>
+              `• ${n.palaceName}（${n.starsLabel}）：${n.coreRule}${
+                n.dynamicModifier ? `［盘面提示：${n.dynamicModifier}］` : ""
+              }`
+          )
+          .join("\n")
+      : "";
 
   const weeklySummary = reading.weekly.days
     .map(
@@ -822,14 +878,17 @@ export function buildMasterLlmPrompts(
 • 八字盘：${baziSummary}
 • 紫微盘：${ziweiSummary}
 
-【大运与今年（${reading.today.yearGanZhi}年）流年精算】
+【大运与今年（${reading.today.yearGanZhi}年）流年三层精算】
 ${cycleSummary}
+
+【今年 12 个节气流月精算表（★为当前流月）】
+${annualMonthsSummary}
 
 【今日（${reading.today.dateYmd}）与未来7日流日精算】
 ${weeklySummary}
 
 【基石原典速查（调候/十干/命宫四化）】
-${evidenceBlock}${wikiSection}
+${evidenceBlock}${starPalaceBlock}${wikiSection}
 
 【用户当前提问】
 ${question}`;

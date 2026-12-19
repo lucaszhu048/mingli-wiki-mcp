@@ -34,6 +34,7 @@ import {
   retrieveWikiForQuestion,
   type RetrievedWikiDoc,
 } from "./engine/wiki-navigator";
+import { lookupZhongzhouStarPalace } from "./engine/zhongzhou-star-palace";
 
 const INTAKE_URI = "ui://mingli/intake-card.html";
 
@@ -207,9 +208,11 @@ function formatObjectiveChartForMcp(reading: FullReadingResult, question?: strin
       p.time
         ? `• 时柱：${p.time.gan}${p.time.zhi}（十神：${p.time.tenGod}｜藏干：${p.time.hidden.join("、")}｜纳音：${p.time.nayin}）`
         : `• 时柱：时辰未知（三柱模式）`,
-      `• 格局与旺衰：月令【${bz.patternName}】｜${bz.strengthLevel}｜空亡：${bz.kongWang.join("")}`,
-      `• 扶抑喜用参考：喜【${bz.favorableElements.join("、")}】｜忌【${bz.avoidElements.join("、")}】`,
+      `• 格局与旺衰：月令【${bz.patternName}】｜${bz.strengthLevel}（藏干加权五行分布：木${bz.elementScores["木"]} 火${bz.elementScores["火"]} 土${bz.elementScores["土"]} 金${bz.elementScores["金"]} 水${bz.elementScores["水"]}）｜空亡：${bz.kongWang.join("")}`,
+      `• 扶抑喜用参考：喜【${bz.favorableElements.join("、")}】｜忌【${bz.avoidElements.join("、")}】（寒冬盛夏须兼参下方《穷通宝鉴》调候用神）`,
       `• 命带神煞：${bz.shensha.join("、") || "无特殊神煞"}`,
+      `• 原局四柱合冲刑害：${bz.natalInteractions.join("；") || "原局干支平顺无明显刑冲"}`,
+      `• 岁运引动原局：${bz.cycleInteractions.join("；") || "当前大运与流年未冲克原局核心宫位"}`,
       `• 大运序列（${bz.daYunStartAge}岁起运）：${bz.daYunList
         .map((d) => `${d.ganZhi}(${d.startAge}-${d.endAge}岁/${d.startYear}-${d.endYear})`)
         .join(" → ")}`,
@@ -225,17 +228,30 @@ function formatObjectiveChartForMcp(reading: FullReadingResult, question?: strin
   if (reading.effectiveSchool !== "bazi" && reading.ziwei) {
     const zw = reading.ziwei;
     const boardLabel = zw.boardType === "di" ? "地盘" : zw.boardType === "ren" ? "人盘" : "天盘";
-    const yearGan = reading.today.yearGanZhi[0];
-    const yearZhi = reading.today.yearGanZhi[1];
-    const lnSihua = ZHONGZHOU_SIHUA[yearGan];
-    const lnPal = zw.palaces.find((x) => x.branch === yearZhi);
+    const dl = zw.dynamicLayers;
+    const fmtSh = (s: typeof dl.daXian.sihua) =>
+      `${s.lu.star}禄(${s.lu.palace}[${s.lu.branch}])、${s.quan.star}权(${s.quan.palace}[${s.quan.branch}])、${s.ke.star}科(${s.ke.palace}[${s.ke.branch}])、${s.ji.star}忌(${s.ji.palace}[${s.ji.branch}])`;
 
     lines.push(
       "",
-      `## 三、王亭之中州派紫微十二宫`,
+      `## 三、王亭之中州派紫微十二宫与三层飞星`,
       `• 基本盘面：${zw.wuXingJuName}｜${boardLabel}｜命宫坐${zw.mingBranch}｜身宫坐${zw.shenBranch}｜三方四正格局：${zw.patterns.join("、") || "平实稳健局"}`,
       `• 生年中州四化：${zw.yearSihua.lu}化禄、${zw.yearSihua.quan}化权、${zw.yearSihua.ke}化科、${zw.yearSihua.ji}化忌`,
-      `• 今年（${reading.today.yearGanZhi}年）流年太岁入【${yearZhi}宫（原局${lnPal?.palaceName ?? ""}）】，流年四化：${lnSihua.lu}禄、${lnSihua.quan}权、${lnSihua.ke}科、${lnSihua.ji}忌`,
+      `• 当前十年大限（${dl.daXian.range[0]}-${dl.daXian.range[1]}岁 · 原局${dl.daXian.palaceName}[${dl.daXian.stem}${dl.daXian.branch}]）：`,
+      `  - 大限四化：${fmtSh(dl.daXian.sihua)}`,
+      `  - 大限流曜：运禄(${dl.daXian.liuYao.luCun})、运羊(${dl.daXian.liuYao.qingYang})、运陀(${dl.daXian.liuYao.tuoLuo})、运马(${dl.daXian.liuYao.tianMa})、运魁(${dl.daXian.liuYao.tianKui})、运钺(${dl.daXian.liuYao.tianYue})`,
+      `• 今年流年（${dl.liuNian.yearGanZhi}年 · 虚岁${dl.nominalAge} · 太岁入原局${dl.liuNian.palaceName}[${dl.liuNian.branch}]）：`,
+      `  - 流年四化：${fmtSh(dl.liuNian.sihua)}`,
+      `  - 流年流曜：流禄(${dl.liuNian.liuYao.luCun})、流羊(${dl.liuNian.liuYao.qingYang})、流陀(${dl.liuNian.liuYao.tuoLuo})、流马(${dl.liuNian.liuYao.tianMa})、流魁(${dl.liuNian.liuYao.tianKui})、流钺(${dl.liuNian.liuYao.tianYue})`,
+      ...(dl.overlapAlerts.length > 0
+        ? [`• 中州派三层冲会叠象预警：`, ...dl.overlapAlerts.map((a) => `  - ${a}`)]
+        : [`• 中州派三层冲会叠象：本年未触发双化忌同宫/对冲或羊陀夹忌等强警讯`]),
+      `• 关键四宫三方四正展开（含空宫借星）：`,
+      ...zw.keyPalaceSanFang.map(
+        (sf) =>
+          `  - 【${sf.palaceName}】本宫 ${sf.selfStars} ｜ 对宫 ${sf.oppositePalace} ｜ 三合 ${sf.trinePalaces.join(" + ")}`
+      ),
+      `• 完整十二宫盘面：`,
       ...zw.palaces.map((pal) => {
         const isEmpty = pal.majorStars.length === 0;
         const effMaj = isEmpty ? pal.borrowedMajorStars : pal.majorStars;
@@ -257,29 +273,46 @@ function formatObjectiveChartForMcp(reading: FullReadingResult, question?: strin
 
   lines.push(
     "",
-    `## 四、近 7 日客观历法流日（${reading.today.dateYmd} 起）`,
+    `## 四、今年 12 个节气流月精算表（★为当前流月）`,
+    ...reading.annualMonths.map(
+      (m) =>
+        `${m.isCurrent ? "★" : "•"} 第${m.monthIndex}月（${m.jieQiName} ${m.solarRange}）：${m.monthGanZhi}月（八字透${m.baziTenGod}｜${m.baziNote}）${
+          m.ziweiPalace ? `｜紫微流月入${m.ziweiPalace}（${m.ziweiSihuaBrief}）` : ""
+        }`
+    ),
+    "",
+    `## 五、近 7 日客观历法流日（${reading.today.dateYmd} 起）`,
     ...reading.weekly.days.map(
       (d) =>
         `• ${d.dateYmd}（${d.weekday} · ${d.lunarStr}）：流日【${d.dayGanZhi}】（八字透${d.baziTenGod}${
           d.baziInteractions.length ? `，${d.baziInteractions.join("、")}` : ""
         }）${
           d.ziweiFlow
-            ? `｜紫微流日入本命【${d.ziweiFlow.liuRiOriginalPalace}宫】，流日四化：${d.ziweiFlow.liuRiSihua.lu}禄/${d.ziweiFlow.liuRiSihua.ji}忌`
+            ? `｜紫微流日入本命【${d.ziweiFlow.liuRiOriginalPalace.endsWith("宫") ? d.ziweiFlow.liuRiOriginalPalace : `${d.ziweiFlow.liuRiOriginalPalace}宫`}】，流日四化：${d.ziweiFlow.liuRiSihua.lu}禄/${d.ziweiFlow.liuRiSihua.ji}忌`
             : ""
         }`
     )
   );
 
-  // Core classical anchor excerpts (Tiaohou + Ditiansui)
+  // Core classical anchor excerpts (Tiaohou + Ditiansui + Zhongzhou Star-Palace precision notes)
   const th = WIKI_DATA.tiaohou[bz.dayMaster]?.[bz.monthBranch];
   const dts = WIKI_DATA.ditiansuiStems[bz.dayMaster];
-  if (reading.effectiveSchool !== "ziwei" && (th || dts)) {
-    lines.push("", `## 五、基石原典直查`);
+  lines.push("", `## 六、基石原典与中州星系落宫精断`);
+  if (reading.effectiveSchool !== "ziwei") {
     if (th) lines.push(`• 《穷通宝鉴》（${bz.dayMaster}日主生于${bz.monthBranch}月）：${th}`);
     if (dts) lines.push(`• 《滴天髓》（${bz.dayMaster}干原诀）：${dts.poem} —— ${dts.note}`);
   }
+  if (reading.ziweiPalaceNotes.length > 0) {
+    for (const note of reading.ziweiPalaceNotes) {
+      lines.push(
+        `• 【中州派 · ${note.palaceName}（${note.starsLabel}）】${note.coreRule}${
+          note.dynamicModifier ? `［盘面注：${note.dynamicModifier}］` : ""
+        }`
+      );
+    }
+  }
 
-  lines.push("", `## 六、下一步 LLM Wiki 翻阅指引`);
+  lines.push("", `## 七、下一步 LLM Wiki 翻阅指引`);
   if (question) {
     const boundary = checkRandomDivinationBoundary(question);
     lines.push(`• 用户具体提问：${question}`);
@@ -658,10 +691,14 @@ function createMingliMcpServer(_env: WorkerEnv): McpServer {
           .string()
           .optional()
           .describe("可选：紫微十四正曜名（如 紫微、天机、武曲、破军、贪狼）"),
+        palace: z
+          .enum(["命宫", "事业", "财帛", "夫妻"])
+          .optional()
+          .describe("可选：配 star 精准查询该正曜落入指定宫位的中州派细断"),
       },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    async ({ stem, month, star }) => {
+    async ({ stem, month, star, palace }) => {
       const blocks: string[] = [];
       if (stem && month) {
         const advice = WIKI_DATA.tiaohou[stem]?.[month] ?? "未查到该月调候记录";
@@ -690,6 +727,8 @@ function createMingliMcpServer(_env: WorkerEnv): McpServer {
               `• 最喜：${st.like}｜最忌：${st.avoid}`
           );
         }
+        const palNote = lookupZhongzhouStarPalace(star, palace);
+        if (palNote) blocks.push(palNote);
       }
       return {
         content: [
